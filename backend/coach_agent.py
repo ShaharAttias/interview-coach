@@ -5,7 +5,11 @@ from pydantic import ValidationError
 
 from agent_harness import run_agent
 from models import AnsweredQuestion, CoachAnalysis, CoachContext
-from output_validation import describe_validation_error, has_unexpected_letters
+from output_validation import (
+    describe_validation_error,
+    has_unexpected_letters,
+    is_supported_quote,
+)
 from tool_registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -153,20 +157,6 @@ def describe_missing_details(analysis: CoachAnalysis, language: str) -> list[str
         for experience in analysis.demonstrated_experience
         for detail in experience.missing_details
     ]
-
-
-def normalize(text: str) -> str:
-    """Ignore differences in letter case and spacing when comparing quotes."""
-    return " ".join(text.casefold().split())
-
-
-def is_supported_quote(quote: str, sources: list[str]) -> bool:
-    """Check that a quote really appears in something the candidate provided."""
-    # A single word, such as "I", would match almost any text and prove nothing.
-    if len(quote.split()) < 2:
-        return False
-
-    return any(normalize(quote) in normalize(source) for source in sources)
 
 
 def parse_analysis(

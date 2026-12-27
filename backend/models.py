@@ -147,3 +147,39 @@ class CoachAnalysis(BaseModel):
             raise ValueError("An experience follow-up needs a missing detail")
 
         return self
+
+
+class FollowUpDecision(BaseModel):
+    """The Interviewer's decision after reading one answer."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    # Internal explanation. It is never shown to the candidate.
+    reason: str = Field(min_length=1)
+
+    action: Literal["continue", "ask_knowledge", "ask_experience"]
+
+    # ask_knowledge: the model writes the question.
+    knowledge_question: Annotated[str, Field(min_length=1)] | None
+
+    # ask_experience: the model picks these and Python writes the question.
+    quote: Annotated[str, Field(min_length=1)] | None
+    missing_detail: MissingDetail | None
+
+    @model_validator(mode="after")
+    def validate_action_fields(self) -> Self:
+        required = {
+            "continue": set(),
+            "ask_knowledge": {"knowledge_question"},
+            "ask_experience": {"quote", "missing_detail"},
+        }[self.action]
+
+        provided = {
+            name for name in ("knowledge_question", "quote", "missing_detail")
+            if getattr(self, name) is not None
+        }
+
+        if provided != required:
+            raise ValueError("The follow-up fields do not match the action")
+
+        return self

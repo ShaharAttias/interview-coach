@@ -32,3 +32,17 @@ def describe_validation_error(error: ValidationError) -> str:
         if item["type"] != "value_error" else item["msg"]
         for item in error.errors(include_input=False)
     )
+
+
+def normalize(text: str) -> str:
+    """Ignore differences in letter case and spacing when comparing quotes."""
+    return " ".join(text.casefold().split())
+
+
+def is_supported_quote(quote: str, sources: list[str]) -> bool:
+    """Check that a quote really appears in something the candidate provided."""
+    # A single word, such as "I", would match almost any text and prove nothing.
+    if len(quote.split()) < 2:
+        return False
+
+    return any(normalize(quote) in normalize(source) for source in sources)

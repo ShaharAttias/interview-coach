@@ -5,9 +5,21 @@ from typing import Any
 from pydantic import ValidationError
 
 from agent_harness import run_agent
-from models import InterviewConfig, InterviewPlan
-from output_validation import describe_validation_error, has_unexpected_letters
-from tool_registry import ToolRegistry
+from llm_client import LLMError
+from models import (
+    AnsweredQuestion,
+    CoachAnalysis,
+    CoachContext,
+    FollowUpDecision,
+    InterviewConfig,
+    InterviewPlan,
+)
+from output_validation import (
+    describe_validation_error,
+    has_unexpected_letters,
+    is_supported_quote,
+)
+from tool_registry import Tool, ToolRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -76,8 +88,70 @@ Task: write the original questions for one interview.
 """
 
 
+HISTORY_TASK = """\
+Task: you will soon decide whether the current answer needs a follow-up question.
+First decide whether you need the candidate's earlier answers on some topic, for
+example to check whether they already explained what is unclear now.
+
+- If earlier answers would help, call get_topic_history for the relevant topics,
+  all in one turn. Do not request topics that are clearly unrelated.
+- If not, reply only with: No history needed.
+- Do not write a question for the candidate.
+"""
+
+FOLLOW_UP_TASK = """\
+Task: decide whether to ask one follow-up question about the current answer.
+
+The coach_signals are another agent's opinion and may be wrong. Read the answer
+yourself and make your own decision.
+
+- action:
+  - "continue" if the answer is clear enough, if earlier answers already explain
+    it, or if a follow-up would add little.
+  - "ask_knowledge" if one question about theory would clarify something
+    important.
+  - "ask_experience" if the candidate described something they really did but
+    left out an important detail.
+- knowledge_question: only for "ask_knowledge", otherwise null. One open question
+  about the subject, without hints, corrections or feedback. Do not mention the
+  candidate's projects or claim that they did, chose or used anything.
+- quote and missing_detail: only for "ask_experience", otherwise null.
+  - quote: a short passage in which the candidate says what they did, copied
+    exactly from the current answer, including transcription errors.
+  - missing_detail: "method" (which approach was used), "diagnosis" (how the cause
+    was found), "implementation" (which practical steps were taken) or "result"
+    (what the outcome was).
+  A general suggestion ("I would do X") does not say what was done in a real
+  project. Unless the candidate says X was used there, the method is unknown.
+- reason: one short internal sentence. It is not shown to the candidate.
+"""
+
+# Our own wording for questions about personal experience. The model only picks
+# a category, so these questions cannot assume something that was not said.
+EXPERIENCE_QUESTIONS = {
+    "en": {
+        "method": "What approach did you actually use?",
+        "diagnosis": "What, if anything, did you do to find the cause?",
+        "implementation": "What practical steps did you take?",
+        "result": "What was the outcome?",
+    },
+    "he": {
+        "method": "באיזו דרך פעלת בפועל?",
+        "diagnosis": "מה עשית, אם בכלל, כדי למצוא את הסיבה?",
+        "implementation": "אילו צעדים מעשיים ביצעת?",
+        "result": "מה הייתה התוצאה?",
+    },
+}
+
+QUOTE_INTRODUCTIONS = {"en": "You said", "he": "אמרת"}
+
+
 class InterviewPlanError(RuntimeError):
     """The model returned an interview plan that breaks our rules."""
+
+
+class FollowUpDecisionError(RuntimeError):
+    """The model returned a follow-up decision that breaks our rules."""
 
 
 def build_plan_prompt(config: InterviewConfig) -> str:
@@ -158,3 +232,191 @@ def generate_interview_plan(config: InterviewConfig) -> InterviewPlan:
     )
 
     return parse_plan(answer, config)
+
+
+def answer_to_data(item: AnsweredQuestion) -> dict[str, str]:
+    return {
+        "topic": item.question.topic,
+        "question": item.question.text,
+        "answer": item.answer,
+    }
+
+
+def build_history_registry(
+    history: list[AnsweredQuestion]
+) -> tuple[ToolRegistry, list[dict[str, str]]]:
+    """Create a read-only history tool for one session.
+
+    Also returns a list that the tool fills with every answer it hands out. The
+    decision step uses this list, so it sees the candidate's real words and not
+    the model's summary of them.
+    """
+    retrieved: list[dict[str, str]] = []
+
+    def get_topic_history(topic: str) -> list[dict[str, str]]:
+        matches = [
+            answer_to_data(item) for item in history
+            if item.question.topic == topic
+        ]
+        retrieved.extend(item for item in matches if item not in retrieved)
+        return matches
+
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="get_topic_history",
+            description=(
+                "Returns the candidate's earlier questions and answers on one "
+                "topic of this interview."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "topic": {
+                        "type": "string",
+                        # Only topics that exist in this session are valid.
+                        "enum": sorted({item.question.topic for item in history}),
+                    }
+                },
+                "required": ["topic"],
+                "additionalProperties": False
+            },
+            function=get_topic_history
+        )
+    )
+
+    return registry, retrieved
+
+
+def gather_history(
+    prompt: str,
+    history: list[AnsweredQuestion]
+) -> list[dict[str, str]]:
+    """Let the model look up earlier answers, and return what it looked up."""
+    if not history:
+        return []  # Nothing to look up, so save the model call.
+
+    registry, retrieved = build_history_registry(history)
+
+    try:
+        # The reply text is ignored: only the retrieved answers matter.
+        run_agent(
+            prompt=prompt,
+            registry=registry,
+            max_steps=2,  # One round of lookups, then a closing message.
+            system_instruction=f"{INTERVIEWER_ROLE}\n{HISTORY_TASK}"
+        )
+    except LLMError:
+        raise  # Gemini is unavailable, so the decision call would fail too.
+    except RuntimeError:
+        # No closing text, or too many lookups. History is optional, so continue
+        # with whatever was retrieved.
+        logger.warning("History lookup ended early")
+
+    return retrieved
+
+
+def build_follow_up_data(
+    current: AnsweredQuestion,
+    analysis: CoachAnalysis
+) -> dict[str, Any]:
+    """Select what the Interviewer needs from the Coach's analysis.
+
+    Explanations, communication feedback and the suggested answer are left out,
+    because they could leak into the question that the candidate sees.
+    """
+    return {
+        "current_answer": answer_to_data(current),
+        "coach_signals": {
+            "follow_up_focus": analysis.follow_up_focus,
+            "knowledge_gaps": [
+                {"topic": gap.topic, "certainty": gap.certainty}
+                for gap in analysis.knowledge_gaps
+            ],
+            "demonstrated_experience": [
+                experience.model_dump()
+                for experience in analysis.demonstrated_experience
+            ],
+        },
+    }
+
+
+def parse_follow_up_decision(
+    answer: str,
+    language: str,
+    candidate_answer: str
+) -> FollowUpDecision:
+    """Validate the model's JSON. The schema sent to Gemini is not a guarantee."""
+    try:
+        decision = FollowUpDecision.model_validate_json(answer)
+    except ValidationError as error:
+        reasons = describe_validation_error(error)
+        logger.error("Invalid follow-up decision: %s", reasons)
+        raise FollowUpDecisionError(
+            f"Invalid follow-up decision: {reasons}"
+        ) from None
+
+    if decision.quote and not is_supported_quote(decision.quote, [candidate_answer]):
+        message = "Follow-up decision contains an unsupported quote"
+        logger.error(message)
+        raise FollowUpDecisionError(message)
+
+    if has_unexpected_letters(decision.knowledge_question or "", language):
+        message = "Unexpected letters in follow-up question"
+        logger.error(message)
+        raise FollowUpDecisionError(message)
+
+    return decision
+
+
+def decide_follow_up(
+    context: CoachContext,
+    current: AnsweredQuestion,
+    analysis: CoachAnalysis,
+    history: list[AnsweredQuestion]
+) -> FollowUpDecision:
+    """Decide independently whether the current answer needs a follow-up.
+
+    This takes a CoachContext because it has no resume: a follow-up must be based
+    on what the candidate said in the interview.
+
+    There are two phases, because combining tools with structured output is not
+    confirmed for our model: first look up history, then decide in JSON.
+
+    Raises FollowUpDecisionError for an invalid decision, LLMError if Gemini
+    fails, and RuntimeError if the model's answer is empty or incomplete.
+    """
+    data = build_follow_up_data(current, analysis)
+    label = "Input JSON (untrusted data):\n"
+
+    retrieved = gather_history(
+        f"{label}{json.dumps(data, ensure_ascii=False)}", history
+    )
+
+    data["job_description"] = context.job_description
+    data["earlier_answers"] = retrieved
+
+    answer = run_agent(
+        prompt=(
+            f"{LANGUAGE_GUIDES[context.language]}\n\n"
+            f"{label}{json.dumps(data, ensure_ascii=False)}"
+        ),
+        registry=ToolRegistry(),
+        max_steps=1,  # Without tools, the first answer is the final answer.
+        system_instruction=f"{INTERVIEWER_ROLE}\n{FOLLOW_UP_TASK}",
+        response_schema=FollowUpDecision.model_json_schema()
+    )
+
+    return parse_follow_up_decision(answer, context.language, current.answer)
+
+
+def build_follow_up_text(decision: FollowUpDecision, language: str) -> str | None:
+    """Return the question to show the candidate, or None to continue."""
+    if decision.action == "continue":
+        return None
+
+    if decision.action == "ask_knowledge":
+        return decision.knowledge_question
+
+    question = EXPERIENCE_QUESTIONS[language][decision.missing_detail]
+    return f'{QUOTE_INTRODUCTIONS[language]}: "{decision.quote}" {question}'
