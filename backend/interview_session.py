@@ -7,9 +7,10 @@ call leaves the session exactly as it was.
 from dataclasses import dataclass, field
 from enum import StrEnum
 from threading import Lock
+from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from models import (
     AnsweredQuestion,
@@ -35,6 +36,10 @@ class SessionError(Exception):
     """The requested action is not allowed in the session's current state."""
 
 
+class SessionNotFoundError(SessionError):
+    """The session does not exist or was deleted."""
+
+
 class InterviewView(BaseModel):
     """Everything the candidate may see during the interview.
 
@@ -42,11 +47,24 @@ class InterviewView(BaseModel):
     """
 
     session_id: str
+    language: Literal["he", "en"]
     status: SessionStatus
-    current_question: Question | None
-    completed_questions: int  # Original questions only
-    total_questions: int
+    is_completed: bool
+    current_question: Question | None = Field(
+        description="The question to show. is_follow_up tells which kind it is. "
+        "Null when the interview is completed."
+    )
+    completed_questions: int = Field(
+        description="Original questions that are finished, including follow-ups."
+    )
+    total_questions: int = Field(description="Original questions in the plan.")
+    answered_questions: int = Field(description="Original questions answered.")
+    skipped_questions: int = Field(description="Original questions skipped.")
     follow_ups_asked: int
+    recovery_available: bool = Field(
+        description="True after a model failure: call /resume or /continue. "
+        "While an answer is still being processed this is false."
+    )
 
 
 @dataclass(repr=False)  # Printing a session must not reveal the resume.
@@ -150,6 +168,16 @@ class InterviewSession:
         self._require(SessionStatus.DECIDING)
         self._advance()
 
+    def continue_without_analysis(self) -> None:
+        """Move on after a failure. The answer is kept, without feedback."""
+        if not self.needs_processing():
+            raise SessionError("There is no failed step to pass")
+
+        self._advance()
+
+    def needs_processing(self) -> bool:
+        return self.status in (SessionStatus.ANALYZING, SessionStatus.DECIDING)
+
     def _advance(self) -> None:
         self.original_index += 1
 
@@ -179,13 +207,22 @@ class InterviewSession:
 
     def view(self) -> InterviewView:
         question = self.current_question
+        original_ids = {q.id for q in self.plan.questions} if self.plan else set()
 
         return InterviewView(
             session_id=self.id,
+            language=self.config.language,
             status=self.status,
+            is_completed=self.status == SessionStatus.COMPLETED,
             # A copy, so changing the view cannot change the session.
             current_question=question.model_copy() if question else None,
             completed_questions=self.original_index,
             total_questions=self.config.number_of_questions,
-            follow_ups_asked=len(self.follow_ups)
+            answered_questions=len(original_ids & self.answers.keys()),
+            skipped_questions=len(original_ids & self.skipped_ids),
+            follow_ups_asked=len(self.follow_ups),
+            # The lock is held while a request is working on the answer.
+            recovery_available=(
+                self.needs_processing() and not self.lock.locked()
+            )
         )

@@ -11,8 +11,6 @@ Known limitations:
   never did, so the tool is proven only by mocked tests. Identical follow-ups are
   blocked in Python, but the same question in other words is not.
 - If the Coach recommends no follow-up, the Interviewer is not asked.
-- If a model call keeps failing, resume() can be repeated, but the question
-  cannot be passed without an analysis.
 - Sessions are lost on restart, and stay in memory until then.
 """
 import logging
@@ -20,10 +18,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from coach_agent import analyze_answer
+from feedback_report import FeedbackReport, build_report
 from interview_session import (
     InterviewSession,
     InterviewView,
     SessionError,
+    SessionNotFoundError,
     SessionStatus,
 )
 from interviewer_agent import (
@@ -81,12 +81,28 @@ class InterviewOrchestrator:
     def resume(self, session_id: str) -> InterviewView:
         """Continue after a failed model call, from the step that failed."""
         with self._locked(session_id) as session:
-            if session.status not in (
-                SessionStatus.ANALYZING, SessionStatus.DECIDING
-            ):
+            if not session.needs_processing():
                 raise SessionError("There is nothing to resume")
 
             return self._process(session)
+
+    def continue_without_analysis(self, session_id: str) -> InterviewView:
+        """Pass a step that keeps failing. This makes no model calls."""
+        with self._locked(session_id) as session:
+            session.continue_without_analysis()
+            return session.view()
+
+    def get_report(self, session_id: str) -> FeedbackReport:
+        return build_report(self._get(session_id))
+
+    def delete_session(self, session_id: str) -> None:
+        """Forget the session and all its personal information.
+
+        This works even while an answer is being processed. That request then
+        finishes on its own, and its result is not stored anywhere.
+        """
+        if self._sessions.pop(session_id, None) is None:
+            raise SessionNotFoundError("Unknown session")
 
     def get_view(self, session_id: str) -> InterviewView:
         return self._get(session_id).view()
@@ -145,10 +161,12 @@ class InterviewOrchestrator:
         return build_follow_up_text(decision, context.language)
 
     def _get(self, session_id: str) -> InterviewSession:
-        if session_id not in self._sessions:
-            raise SessionError("Unknown session")
+        session = self._sessions.get(session_id)
 
-        return self._sessions[session_id]
+        if session is None:
+            raise SessionNotFoundError("Unknown session")
+
+        return session
 
     @contextmanager
     def _locked(self, session_id: str) -> Iterator[InterviewSession]:
