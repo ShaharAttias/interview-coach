@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from typing import Callable, Any
 
+from jsonschema import Draft202012Validator
+
 
 @dataclass
 class Tool:
@@ -18,6 +20,9 @@ class ToolRegistry:
     def register(self, tool: Tool) -> None:
         if tool.name in self.tools:
             raise ValueError(f"Tool already exists: {tool.name}")
+
+        # Catch a broken schema at startup instead of during a conversation.
+        Draft202012Validator.check_schema(tool.parameters)
 
         self.tools[tool.name] = tool
 
