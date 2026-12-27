@@ -3,6 +3,17 @@
 The orchestrator decides which agent to call next. The session decides what is
 allowed. Results are saved after every model call, so a failure loses only the
 call that failed.
+
+Known limitations:
+- Off-topic answers: the Interviewer may follow up on what the candidate said
+  instead of returning to the original question.
+- History tool: the model decides whether to use it. In the live smoke test it
+  never did, so the tool is proven only by mocked tests. Identical follow-ups are
+  blocked in Python, but the same question in other words is not.
+- If the Coach recommends no follow-up, the Interviewer is not asked.
+- If a model call keeps failing, resume() can be repeated, but the question
+  cannot be passed without an analysis.
+- Sessions are lost on restart, and stay in memory until then.
 """
 import logging
 from collections.abc import Iterator
@@ -101,7 +112,7 @@ class InterviewOrchestrator:
 
         follow_up = self._choose_follow_up(session, context)
 
-        if follow_up:
+        if follow_up and not session.was_asked(follow_up):
             session.ask_follow_up(follow_up)
         else:
             session.continue_to_next()

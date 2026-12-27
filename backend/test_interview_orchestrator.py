@@ -154,8 +154,27 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(view.current_question.id, 2)
         self.assertEqual(view.follow_ups_asked, 0)
 
+    def test_identical_follow_up_is_not_asked_twice(self):
+        self.set_analysis(UNCLEAR)
+        self.start()
+        self.submit(1)
+        self.submit(11, "I loaded fewer results.")
+
+        view = self.submit(2)  # Leads to the same follow-up text as question 1.
+
+        self.assertEqual(self.decide.call_count, 2)
+        self.assertEqual(view.current_question.id, 3)
+        self.assertEqual((view.completed_questions, view.follow_ups_asked), (2, 1))
+
     def test_follow_up_limit_per_interview(self):
         self.set_analysis(UNCLEAR)
+        # A different question each time, because repeats are not asked.
+        self.decide.side_effect = [
+            FollowUpDecision(**make_decision(
+                "ask_knowledge", knowledge_question=f"Why {number}?"
+            ))
+            for number in range(MAX_FOLLOW_UPS)
+        ]
         view = self.start()
 
         while view.status != SessionStatus.COMPLETED:

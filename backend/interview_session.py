@@ -18,6 +18,7 @@ from models import (
     InterviewPlan,
     Question,
 )
+from output_validation import normalize
 
 MAX_FOLLOW_UPS = 5
 
@@ -117,9 +118,19 @@ class InterviewSession:
             and len(self.follow_ups) < MAX_FOLLOW_UPS
         )
 
+    def was_asked(self, text: str) -> bool:
+        """Check for the same question, ignoring letter case and spacing."""
+        return any(
+            normalize(text) == normalize(question.text)
+            for question in self.plan.questions + self.follow_ups
+        )
+
     def ask_follow_up(self, text: str) -> None:
         if not self.can_follow_up():
             raise SessionError("A follow-up is not allowed here")
+
+        if self.was_asked(text):
+            raise SessionError("This question was already asked")
 
         used_ids = [q.id for q in self.plan.questions + self.follow_ups]
 
