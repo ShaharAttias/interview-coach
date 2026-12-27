@@ -1,12 +1,12 @@
 import json
 import logging
-import unicodedata
 from typing import Any
 
 from pydantic import ValidationError
 
 from agent_harness import run_agent
 from models import InterviewConfig, InterviewPlan
+from output_validation import describe_validation_error, has_unexpected_letters
 from tool_registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -28,13 +28,6 @@ Avoid stiff, impersonal phrasing. For example:
 - Write "מה עזר לך לפתור באג מורכב?", not
   "איך מתמודדים עם אתגר טכני מורכב?".
 These examples show style only. Do not copy their content.""",
-}
-
-# Unicode names of letters start with their alphabet, for example
-# "HEBREW LETTER ALEF". Hebrew interviews may also use English technical terms.
-ALLOWED_ALPHABETS = {
-    "en": ("LATIN", "MICRO SIGN"),
-    "he": ("HEBREW", "LATIN", "MICRO SIGN"),
 }
 
 INTERVIEW_TYPE_GUIDES = {
@@ -116,32 +109,14 @@ def build_plan_schema(number_of_questions: int) -> dict[str, Any]:
     return schema
 
 
-def has_unexpected_letters(text: str, language: str) -> bool:
-    """Find letters from other alphabets, a sign of corrupted model output.
-
-    Only letters are checked, so digits, punctuation and symbols are allowed.
-    """
-    return any(
-        character.isalpha()
-        and not unicodedata.name(character, "").startswith(
-            ALLOWED_ALPHABETS[language]
-        )
-        for character in text
-    )
-
-
 def parse_plan(answer: str, config: InterviewConfig) -> InterviewPlan:
     """Validate the model's JSON. The schema sent to Gemini is not a guarantee."""
     try:
         plan = InterviewPlan.model_validate_json(answer)
     except ValidationError as error:
-        # Keep the reasons but not the input, which may repeat resume details.
-        # "from None" also keeps the input out of tracebacks.
-        reasons = "; ".join(
-            f"{'.'.join(map(str, item['loc'])) or 'plan'}: {item['type']}"
-            if item["type"] != "value_error" else item["msg"]
-            for item in error.errors(include_input=False)
-        )
+        # "from None" keeps the model's text, which may repeat resume details,
+        # out of tracebacks.
+        reasons = describe_validation_error(error)
         logger.error("Invalid interview plan: %s", reasons)
         raise InterviewPlanError(f"Invalid interview plan: {reasons}") from None
 
