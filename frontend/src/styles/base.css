@@ -1,0 +1,343 @@
+:root {
+  --paper: #f8f7f3;
+  --surface: #ffffff;
+  --ink: #232825;
+  --muted: #5a625c;
+  --line: #dcddd4;
+  --line-strong: #878e87;
+  --green: #1f5138;
+  --green-dark: #163c29;
+  --green-soft: #e5eee7;
+  --amber: #75530c;
+  --amber-line: #d3a63f;
+  --rust: #93382a;
+  --rust-soft: #faeeea;
+
+  --sans: "Assistant Variable", "Helvetica Neue", Arial, sans-serif;
+  /* Everything said in the interview: questions, answers and quotes. */
+  --spoken: "Frank Ruhl Libre Variable", Georgia, serif;
+
+  --radius-control: 8px;
+  --radius-panel: 12px;
+
+  font-family: var(--sans);
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--ink);
+  background: var(--paper);
+  -webkit-font-smoothing: antialiased;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body,
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+dl,
+dd,
+blockquote,
+fieldset,
+legend {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  min-height: 100vh;
+}
+
+fieldset {
+  border: 0;
+  min-width: 0;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  line-height: 1.2;
+  font-weight: 650;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2rem, 1.5rem + 2vw, 2.9rem);
+  letter-spacing: -0.02em;
+}
+
+h2 {
+  font-size: 1.4rem;
+  letter-spacing: -0.01em;
+}
+
+p,
+li,
+blockquote,
+.question {
+  overflow-wrap: anywhere;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+
+[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.spoken {
+  font-family: var(--spoken);
+}
+
+.lead {
+  font-size: 1.15rem;
+  color: var(--muted);
+}
+
+.hint {
+  font-size: 0.93rem;
+  color: var(--muted);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.brand svg {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+
+.brand rect {
+  fill: var(--green);
+}
+
+.brand path {
+  stroke: var(--paper);
+  stroke-width: 3.2;
+  stroke-linecap: round;
+}
+
+/* Buttons */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.5rem 1.1rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.button-primary {
+  background: var(--green);
+  color: #fff;
+}
+
+.button-primary:hover:not(:disabled) {
+  background: var(--green-dark);
+}
+
+.button-secondary {
+  background: var(--surface);
+  border-color: var(--line-strong);
+}
+
+.button-secondary:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.button-quiet {
+  background: transparent;
+  color: var(--muted);
+}
+
+.button-quiet:hover:not(:disabled) {
+  background: var(--green-soft);
+  color: var(--ink);
+}
+
+.button-danger {
+  background: var(--rust);
+  color: #fff;
+}
+
+.button-large {
+  min-height: 54px;
+  font-size: 1.1rem;
+}
+
+/* Text inputs */
+
+input[type="text"],
+textarea {
+  display: block;
+  width: 100%;
+  padding: 0.7rem 0.85rem;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+}
+
+textarea {
+  resize: vertical;
+  line-height: 1.55;
+}
+
+::placeholder {
+  color: #6c746d;
+  opacity: 1;
+}
+
+[aria-invalid="true"] {
+  border-color: var(--rust);
+}
+
+/* Messages */
+
+.alert {
+  display: flex;
+  gap: 0.75rem;
+  padding: 1rem 1.1rem;
+  background: var(--rust-soft);
+  border-radius: var(--radius-control);
+}
+
+.alert > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--rust);
+}
+
+.alert-title {
+  font-weight: 650;
+}
+
+.alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+}
+
+.message-page {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 1.2rem;
+  max-width: 36rem;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 2rem 1.5rem;
+}
+
+.message-page .brand {
+  margin-bottom: 1rem;
+}
+
+.message-page h1 {
+  font-size: 2rem;
+}
+
+.message-page .spinner {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 0.8rem;
+}
+
+.message-page p {
+  color: var(--muted);
+}
+
+.spinner {
+  flex: none;
+  color: var(--green);
+  animation: spin 1.1s linear infinite;
+}
+
+.button .spinner {
+  color: inherit;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.dialog {
+  width: min(30rem, calc(100vw - 2rem));
+  padding: 1.6rem;
+  border: 0;
+  border-radius: var(--radius-panel);
+  color: inherit;
+  box-shadow: 0 20px 60px rgb(35 40 37 / 25%);
+}
+
+.dialog::backdrop {
+  background: rgb(35 40 37 / 45%);
+}
+
+.dialog h2 {
+  margin-bottom: 0.6rem;
+}
+
+.dialog .alert {
+  margin-top: 1rem;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 1.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+
+  .spinner {
+    animation-duration: 4s;
+  }
+}

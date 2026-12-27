@@ -1,0 +1,155 @@
+.interview {
+  padding-bottom: 4rem;
+}
+
+.interview-bar,
+.report-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem clamp(1.25rem, 4vw, 2.5rem);
+}
+
+.interview-bar > .brand,
+.interview-bar > .button {
+  flex: 1 0 0;
+  white-space: nowrap;
+}
+
+.interview-bar > .button {
+  flex: 0 0 auto;
+}
+
+.interview-bar p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.7rem;
+  margin-right: auto;
+  min-width: 0;
+}
+
+.interview-bar p span {
+  color: var(--muted);
+}
+
+.progress,
+.interview-main {
+  width: min(47rem, 100% - 2.5rem);
+  margin: 0 auto;
+}
+
+.progress {
+  margin-top: 1.4rem;
+}
+
+.progress p {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-track {
+  display: flex;
+  gap: 4px;
+  margin-top: 0.6rem;
+}
+
+.progress-track span {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.progress-track .done {
+  background: var(--green);
+}
+
+.progress-track .current {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--green);
+}
+
+.interview-main {
+  margin-top: clamp(2.5rem, 8vh, 5rem);
+}
+
+.follow-up {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.9rem;
+  color: var(--green);
+  font-weight: 600;
+}
+
+.question {
+  font-size: clamp(1.6rem, 1.25rem + 1.6vw, 2.25rem);
+  font-weight: 500;
+  line-height: 1.32;
+  letter-spacing: -0.005em;
+  text-wrap: pretty;
+}
+
+.interview-main form {
+  display: grid;
+  gap: 1rem;
+  margin-top: 2.4rem;
+}
+
+.interview-main label {
+  margin-bottom: -0.55rem;
+  font-weight: 600;
+}
+
+.interview-main textarea {
+  min-height: 11rem;
+  padding: 1rem 1.15rem;
+  border-radius: var(--radius-panel);
+  font-size: 1.15rem;
+  line-height: 1.6;
+}
+
+.interview-main textarea[readonly] {
+  background: transparent;
+  color: var(--muted);
+}
+
+.answer-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.answer-tools {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  color: var(--muted);
+}
+
+@media (max-width: 45rem) {
+  .interview-bar {
+    flex-wrap: wrap;
+  }
+
+  .interview-bar p {
+    order: 3;
+    width: 100%;
+  }
+
+  .answer-actions {
+    flex-wrap: wrap;
+  }
+
+  .answer-tools {
+    flex-basis: 100%;
+    min-height: 0;
+  }
+
+  .answer-actions .button {
+    flex: 1;
+  }
+}
