@@ -45,16 +45,32 @@ def execute_tool(
     return {"result": result}
 
 
+def check_finished(response: types.GenerateContentResponse) -> None:
+    """Reject an answer that was cut off or blocked before it was complete."""
+    if not response.candidates:
+        return  # No answer at all: run_agent reports this as "no text".
+
+    reason = response.candidates[0].finish_reason
+
+    if reason not in (None, types.FinishReason.STOP):
+        logger.error("Model stopped early: %s", reason.value)
+        raise RuntimeError(f"Model answer is incomplete ({reason.value})")
+
+
 def run_agent(
     prompt: str,
     registry: ToolRegistry,
     max_steps: int = 5,
-    system_instruction: str | None = None
+    system_instruction: str | None = None,
+    response_schema: dict[str, Any] | None = None
 ) -> str:
     """Call the model, running the tools it asks for, until it answers in text.
 
-    Raises LLMError if Gemini fails, and RuntimeError if the model returns no
-    text or does not finish within max_steps model calls.
+    With response_schema (a JSON Schema), the answer is a JSON string. The
+    caller must still validate it, because Gemini ignores some schema rules.
+
+    Raises LLMError if Gemini fails, and RuntimeError if the answer is empty or
+    incomplete, or if the model does not finish within max_steps model calls.
     """
     tools = prepare_tools(registry)
 
@@ -68,9 +84,13 @@ def run_agent(
     for step in range(max_steps):
         logger.info("Agent step %d of %d", step + 1, max_steps)
 
-        response = generate_with_tools(contents, tools, system_instruction)
+        response = generate_with_tools(
+            contents, tools, system_instruction, response_schema
+        )
 
         if not response.function_calls:
+            check_finished(response)
+
             if not response.text:
                 raise RuntimeError("Model returned no text")
 

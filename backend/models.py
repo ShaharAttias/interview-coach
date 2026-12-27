@@ -3,9 +3,11 @@ from pydantic import BaseModel, Field, model_validator, ConfigDict
 
 
 class Question(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     id: int
-    text: str
-    topic: str
+    text: str = Field(min_length=1)
+    topic: str = Field(min_length=1)
     is_follow_up: bool = False
     parent_question_id: int | None = None
 

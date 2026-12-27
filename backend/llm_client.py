@@ -1,5 +1,6 @@
 import logging
 import os
+from typing import Any
 
 import httpx2
 from dotenv import load_dotenv
@@ -70,12 +71,20 @@ def generate_response(prompt: str) -> str:
     return _generate(prompt).text
 
 
-def generate_with_tools(contents, tools, system_instruction: str | None = None):
+def generate_with_tools(
+    contents,
+    tools,
+    system_instruction: str | None = None,
+    response_schema: dict[str, Any] | None = None
+):
     return _generate(
         contents,
         types.GenerateContentConfig(
             system_instruction=system_instruction,
             tools=tools,
+            # With a JSON Schema, Gemini answers in JSON instead of free text.
+            response_mime_type="application/json" if response_schema else None,
+            response_json_schema=response_schema,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(
                 disable=True
             )
