@@ -524,6 +524,30 @@ class FullFlowTests(HarnessTestCase):
         self.assertEqual(view.current_question.id, 2)
         self.assertEqual(self.generate.call_count, 4)
 
+    def test_unsupported_follow_up_does_not_stop_the_interview(self):
+        """Regression: the Coach recommended a follow-up on nothing."""
+        self.generate.side_effect = [
+            model_response(text(json.dumps(reply))) for reply in (
+                {"questions": make_questions()},
+                make_analysis(
+                    demonstrated_experience=[
+                        {"quote": QUOTE, "missing_details": []}
+                    ],
+                    follow_up_recommended=True,
+                    follow_up_focus="experience"
+                ),
+            )
+        ]
+        orchestrator = InterviewOrchestrator()
+        session_id = orchestrator.create_session(make_config(language="he"))
+        orchestrator.start(session_id)
+
+        view = orchestrator.submit_answer(session_id, 1, VAGUE_ANSWER)
+
+        self.assertEqual(view.current_question.id, 2)
+        self.assertFalse(view.recovery_available)
+        self.assertEqual(self.generate.call_count, 2)  # No extra calls
+
 
 if __name__ == "__main__":
     unittest.main()

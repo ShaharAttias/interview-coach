@@ -1,5 +1,10 @@
 from typing import Annotated, Self, Literal
 from pydantic import BaseModel, Field, model_validator, ConfigDict
+from pydantic_core import PydanticCustomError
+
+# The error type for a follow-up that nothing in the analysis supports. The Coach
+# recognizes this type, because it can recover from this problem alone.
+UNSUPPORTED_FOLLOW_UP = "unsupported_follow_up"
 
 
 class Question(BaseModel):
@@ -138,13 +143,19 @@ class CoachAnalysis(BaseModel):
             )
 
         if self.follow_up_focus == "knowledge" and not self.knowledge_gaps:
-            raise ValueError("A knowledge follow-up needs a knowledge gap")
+            raise PydanticCustomError(
+                UNSUPPORTED_FOLLOW_UP,
+                "A knowledge follow-up needs a knowledge gap"
+            )
 
         if self.follow_up_focus == "experience" and not any(
             experience.missing_details
             for experience in self.demonstrated_experience
         ):
-            raise ValueError("An experience follow-up needs a missing detail")
+            raise PydanticCustomError(
+                UNSUPPORTED_FOLLOW_UP,
+                "An experience follow-up needs a missing detail"
+            )
 
         return self
 

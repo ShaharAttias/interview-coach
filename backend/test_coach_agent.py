@@ -121,14 +121,57 @@ class CoachAgentTests(HarnessTestCase):
                     )
                 )
 
-    def test_follow_up_focus_needs_something_to_clarify(self):
-        for focus in ("knowledge", "experience"):
-            with self.subTest(focus=focus):
+    def test_unsupported_follow_up_is_discarded_but_feedback_is_kept(self):
+        """Regression: this caused a 502 in a real Hebrew interview."""
+        quote = "An index is a sorted structure"
+        experience = [{"quote": quote, "missing_details": []}]
+        gap = {"topic": "אינדקסים", "explanation": "לא ברור",
+               "certainty": "possible"}
+        cases = [
+            ("experience", {"demonstrated_experience": experience,
+                            "knowledge_gaps": [gap]}),
+            ("experience", {}),
+            ("knowledge", {"demonstrated_experience": experience}),
+        ]
+
+        for focus, feedback in cases:
+            with self.subTest(focus=focus, feedback=list(feedback)):
+                sent = make_analysis(
+                    strengths=["הסברת היטב"],
+                    follow_up_recommended=True,
+                    follow_up_focus=focus,
+                    **feedback
+                )
+                with self.assertLogs("coach_agent", "WARNING") as logs:
+                    result = self.analyze(sent, language="he")
+
+                # Only the recommendation changed. Nothing was added.
+                self.assertEqual(result.model_dump(), {
+                    **sent,
+                    "follow_up_recommended": False,
+                    "follow_up_focus": None,
+                })
+                self.assertEqual(self.generate.call_count, 1)
+                self.assertEqual(
+                    [record.getMessage() for record in logs.records],
+                    ["Discarded a follow-up recommendation without support"]
+                )
+
+    def test_unsupported_follow_up_does_not_hide_other_problems(self):
+        follow_up = {
+            "follow_up_recommended": True, "follow_up_focus": "experience"
+        }
+        invented = [{"quote": "I added an index", "missing_details": []}]
+        cases = [
+            ("unsupported quote", {"demonstrated_experience": invented}),
+            ("suggested_answer", {"suggested_answer": " "}),
+            ("Unexpected letters", {"strengths": ["ארክเทกטורה"]}),
+        ]
+
+        for reason, changes in cases:
+            with self.subTest(reason=reason):
                 self.assert_rejected(
-                    f"{focus} follow-up needs",
-                    make_analysis(
-                        follow_up_recommended=True, follow_up_focus=focus
-                    )
+                    reason, make_analysis(**follow_up, **changes), language="he"
                 )
 
     def test_invalid_field_values(self):

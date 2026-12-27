@@ -4,7 +4,12 @@ import logging
 from pydantic import ValidationError
 
 from agent_harness import run_agent
-from models import AnsweredQuestion, CoachAnalysis, CoachContext
+from models import (
+    UNSUPPORTED_FOLLOW_UP,
+    AnsweredQuestion,
+    CoachAnalysis,
+    CoachContext,
+)
 from output_validation import (
     describe_validation_error,
     has_unexpected_letters,
@@ -159,6 +164,28 @@ def describe_missing_details(analysis: CoachAnalysis, language: str) -> list[str
     ]
 
 
+def load_analysis(answer: str) -> CoachAnalysis:
+    """Read the model's JSON, dropping a follow-up that nothing supports.
+
+    The feedback itself is still useful in that case. Any other problem raises
+    ValidationError as usual.
+    """
+    try:
+        return CoachAnalysis.model_validate_json(answer)
+    except ValidationError as error:
+        # The follow-up rules run only when every field is valid, so this error
+        # is never mixed with other ones.
+        if [item["type"] for item in error.errors()] != [UNSUPPORTED_FOLLOW_UP]:
+            raise
+
+    logger.warning("Discarded a follow-up recommendation without support")
+
+    data = json.loads(answer)
+    data["follow_up_recommended"] = False
+    data["follow_up_focus"] = None
+    return CoachAnalysis.model_validate(data)
+
+
 def parse_analysis(
     answer: str,
     language: str,
@@ -169,7 +196,7 @@ def parse_analysis(
     sources are the texts that quotes may come from: the candidate's answers.
     """
     try:
-        analysis = CoachAnalysis.model_validate_json(answer)
+        analysis = load_analysis(answer)
     except ValidationError as error:
         # "from None" keeps the model's text, which may repeat private details,
         # out of tracebacks.
