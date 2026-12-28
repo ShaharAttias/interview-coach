@@ -1,5 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { ShieldCheck } from "lucide-react";
+import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 import type { InterviewConfig, InterviewType, Language } from "../api/types";
 import { Alert, Brand, Button, TYPE_LABELS } from "../components/ui";
 
@@ -62,12 +61,8 @@ export function SetupScreen({ error, invalidFields, hidden, onStart }: Props) {
     label: string,
     placeholder: string,
     rows: number,
-    hint?: string,
   ) {
     const invalid = missing.includes(name);
-    const described = [hint && `${name}-hint`, invalid && `${name}-error`]
-      .filter(Boolean)
-      .join(" ");
     const shared = {
       id: name,
       value: config[name],
@@ -75,7 +70,7 @@ export function SetupScreen({ error, invalidFields, hidden, onStart }: Props) {
       dir: "auto" as const, // Follows the language that is typed.
       "aria-required": true,
       "aria-invalid": invalid,
-      "aria-describedby": described || undefined,
+      "aria-describedby": invalid ? `${name}-error` : undefined,
       onChange: (event: { target: { value: string } }) =>
         update({ [name]: event.target.value }),
     };
@@ -83,15 +78,14 @@ export function SetupScreen({ error, invalidFields, hidden, onStart }: Props) {
     return (
       <div className="field">
         <label htmlFor={name}>{label}</label>
-        {hint && (
-          <p id={`${name}-hint`} className="hint">
-            {hint}
-          </p>
-        )}
         {rows === 1 ? (
           <input type="text" autoComplete="off" {...shared} />
         ) : (
-          <textarea rows={rows} {...shared} />
+          <textarea
+            rows={rows}
+            style={{ "--rows": rows } as CSSProperties}
+            {...shared}
+          />
         )}
         {invalid && (
           <p id={`${name}-error`} className="field-error">
@@ -108,69 +102,39 @@ export function SetupScreen({ error, invalidFields, hidden, onStart }: Props) {
         <Brand />
         <h1>Practice the interview before the interview.</h1>
         <p className="lead">
-          Answer realistic questions written for the role you want, then get
-          private feedback on every answer.
+          Realistic questions for the job you want, and private feedback on your
+          answers.
         </p>
-        <ol className="steps">
-          <li>
-            <strong>The interviewer prepares.</strong> It writes questions from
-            the job description and your resume.
-          </li>
-          <li>
-            <strong>You answer, one question at a time.</strong> Some answers
-            lead to a follow-up. You can skip any question.
-          </li>
-          <li>
-            <strong>Your coach reports back.</strong> Feedback stays private and
-            appears only when the interview is over. There are no scores.
-          </li>
-        </ol>
-        <aside className="privacy">
-          <ShieldCheck size={20} aria-hidden="true" />
-          <div>
-            <h2>Use fictional or redacted details</h2>
-            <p>
-              This is a local test version. The details you enter and your
-              answers are sent to Google Gemini for processing. Your resume is
-              used only to personalize the questions.
-            </p>
-            <p>
-              Nothing is saved to a database. The interview stays in the server's
-              memory until you delete it or the server stops.
-            </p>
-          </div>
-        </aside>
       </header>
 
       <main>
-        <form className="setup-form" onSubmit={handleSubmit} noValidate>
-          <Group title="The role">
-            {textField("company_name", "Company name", "Bluefern Logistics", 1)}
-            {textField(
-              "company_description",
-              "Company description",
-              "What the company does, and for whom",
-              3,
-            )}
-            {textField(
-              "job_description",
-              "Job description",
-              "Paste the responsibilities and requirements from the job post",
-              7,
-            )}
-          </Group>
+        <form
+          className="setup-form"
+          aria-label="Set up your interview"
+          onSubmit={handleSubmit}
+          noValidate
+        >
+          {textField("company_name", "Company name", "Bluefern Logistics", 1)}
+          {textField(
+            "company_description",
+            "Company description",
+            "What the company does, and for whom",
+            2,
+          )}
+          {textField(
+            "job_description",
+            "Job description",
+            "Paste the text of the job post",
+            4,
+          )}
+          {textField(
+            "resume",
+            "Resume",
+            "Paste it as text, without contact details",
+            4,
+          )}
 
-          <Group title="You">
-            {textField(
-              "resume",
-              "Resume",
-              "Experience, projects, skills and education",
-              7,
-              "Paste it as text. Leave out your phone number, address and other contact details.",
-            )}
-          </Group>
-
-          <Group title="The interview">
+          <div className="setup-options">
             <Choice
               legend="Interview type"
               name="interview_type"
@@ -185,47 +149,47 @@ export function SetupScreen({ error, invalidFields, hidden, onStart }: Props) {
               value={config.language}
               onChange={(value) => update({ language: value as Language })}
             />
-            <div className="field">
-              <div className="range-label">
-                <label htmlFor="number_of_questions">Number of questions</label>
+          </div>
+
+          <div className="field">
+            <div className="range-label">
+              <label htmlFor="number_of_questions">Number of questions</label>
+              <span>
                 <output htmlFor="number_of_questions">
                   {config.number_of_questions}
                 </output>
-              </div>
-              <input
-                id="number_of_questions"
-                type="range"
-                min={10}
-                max={25}
-                value={config.number_of_questions}
-                aria-describedby="questions-hint"
-                onChange={(event) =>
-                  update({ number_of_questions: Number(event.target.value) })
-                }
-              />
-              <p id="questions-hint" className="hint">
-                Between 10 and 25. Follow-up questions are extra.
-              </p>
+                <span id="questions-hint">, plus follow-ups</span>
+              </span>
             </div>
-          </Group>
+            <input
+              id="number_of_questions"
+              type="range"
+              min={10}
+              max={25}
+              value={config.number_of_questions}
+              aria-describedby="questions-hint"
+              onChange={(event) =>
+                update({ number_of_questions: Number(event.target.value) })
+              }
+            />
+          </div>
 
           {error && <Alert title={error} />}
 
-          <Button type="submit" variant="primary" className="button-large">
+          <p className="privacy">
+            <strong>Use fictional or redacted details.</strong> This is a local test
+            version. What you enter and answer is sent to Google Gemini for
+            processing. Your resume is used only to personalize the questions.
+            Nothing is saved to a database: the interview stays in the server's
+            memory until you delete it or the server stops.
+          </p>
+
+          <Button type="submit" variant="primary" className="setup-start">
             Start interview
           </Button>
         </form>
       </main>
     </div>
-  );
-}
-
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="group">
-      <h2>{title}</h2>
-      {children}
-    </section>
   );
 }
 

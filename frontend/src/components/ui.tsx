@@ -11,9 +11,9 @@ export const TYPE_LABELS: Record<InterviewType, string> = {
 export function Brand() {
   return (
     <span className="brand">
-      <svg viewBox="0 0 28 28" aria-hidden="true">
-        <rect width="28" height="28" rx="7" />
-        <path d="M7 10h11M10 18h11" />
+      {/* A voice. Same as the favicon. */}
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <path d="M3 8v4M10 2.5v15M17 6.5v7" />
       </svg>
       InterviewCoach
     </span>
@@ -56,6 +56,9 @@ export function Alert({
   );
 }
 
+/** Direction for lists of feedback, so that marks and text are on one side. */
+export const directionOf = (language: Language) => (language === "he" ? "rtl" : "ltr");
+
 /** Text in the interview language, with the matching direction. */
 export function Content({
   language,
@@ -67,7 +70,7 @@ export function Content({
   className?: string;
 }) {
   return (
-    <div className={className} lang={language} dir={language === "he" ? "rtl" : "ltr"}>
+    <div className={className} lang={language} dir={directionOf(language)}>
       {children}
     </div>
   );

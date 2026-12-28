@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CornerDownRight, LogOut } from "lucide-react";
 import { AnswerInput, MAX_ANSWER_LENGTH } from "../components/AnswerInput";
 import { DeleteDialog } from "../components/DeleteDialog";
 import { Alert, Brand, Button, Content, Spinner, TYPE_LABELS } from "../components/ui";
@@ -56,66 +55,62 @@ export function InterviewScreen({ interview }: { interview: Interview }) {
 
   return (
     <div className="interview">
-      <header className="interview-bar">
-        <Brand />
-        <p>
+      <header className="masthead">
+        <p className="masthead-start">
           <strong dir="auto">{session.companyName}</strong>
           <span>{TYPE_LABELS[session.interviewType]} interview</span>
         </p>
+        <Brand />
         <Button variant="quiet" onClick={() => setExiting(true)}>
-          <LogOut size={17} aria-hidden="true" />
           Exit interview
         </Button>
       </header>
 
-      <div className="progress">
-        <p id="progress-label">
-          Question {number} of {view.total_questions}
-        </p>
-        <div
-          className="progress-track"
-          role="progressbar"
-          aria-labelledby="progress-label"
-          aria-valuemin={0}
-          aria-valuemax={view.total_questions}
-          aria-valuenow={view.completed_questions}
-          aria-valuetext={`${view.completed_questions} of ${view.total_questions} questions finished`}
-        >
-          {Array.from({ length: view.total_questions }, (_, index) => (
-            <span
-              key={index}
-              className={
-                index < view.completed_questions
-                  ? "done"
-                  : index === view.completed_questions
-                    ? "current"
-                    : undefined
-              }
-            />
-          ))}
-        </div>
-      </div>
-
-      <main className="interview-main">
-        {question.is_follow_up && (
-          <p className="follow-up">
-            <CornerDownRight size={17} aria-hidden="true" />
-            Follow-up to question {number}
+      <main>
+        <div className="progress">
+          <p id="progress-label">
+            Question {number} of {view.total_questions}
           </p>
-        )}
-        <Content language={view.language}>
-          <h1 ref={heading} tabIndex={-1} className="question spoken">
-            {question.text}
-          </h1>
-        </Content>
+          <div
+            className="progress-track"
+            role="progressbar"
+            aria-labelledby="progress-label"
+            aria-valuemin={0}
+            aria-valuemax={view.total_questions}
+            aria-valuenow={view.completed_questions}
+            aria-valuetext={`${view.completed_questions} of ${view.total_questions} questions finished`}
+          >
+            <span
+              style={{
+                width: `${(view.completed_questions / view.total_questions) * 100}%`,
+              }}
+            />
+          </div>
+        </div>
 
-        <form onSubmit={handleSubmit}>
+        <section className="current-question" aria-label="Current question">
+          {question.is_follow_up && (
+            <p className="follow-up-label">Follow-up to question {number}</p>
+          )}
+          <Content language={view.language}>
+            <h1
+              ref={heading}
+              tabIndex={-1}
+              className={`question ${question.text.length > 150 ? "question-long" : ""}`}
+            >
+              {question.text}
+            </h1>
+          </Content>
+        </section>
+
+        <form className="answer-form" onSubmit={handleSubmit}>
           {/* After a reload a saved answer is only on the server. */}
           {(!locked || draft) && (
             <AnswerInput
               language={view.language}
               value={draft}
               locked={locked}
+              busy={working}
               speech={speech}
               onChange={interview.setDraft}
             />
@@ -164,7 +159,7 @@ export function InterviewScreen({ interview }: { interview: Interview }) {
             <div className="answer-tools" role="status">
               {working && (
                 <>
-                  <Spinner />
+                  {!draft && <Spinner />}
                   {pending
                     ? PROGRESS_TEXT[pending]
                     : "Your answer is saved. Preparing what comes next."}
@@ -173,7 +168,7 @@ export function InterviewScreen({ interview }: { interview: Interview }) {
             </div>
             {!failed && !disconnected && (
               <>
-                <Button onClick={interview.skipQuestion} disabled={locked}>
+                <Button variant="quiet" onClick={interview.skipQuestion} disabled={locked}>
                   Skip question
                 </Button>
                 <Button

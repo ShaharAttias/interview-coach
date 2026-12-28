@@ -48,36 +48,45 @@ export interface Note {
   text: string;
 }
 
-export interface KnowledgeGapNote {
+export type ConcernStatus = "unresolved" | "partially_resolved" | "resolved";
+
+export interface ReportConcern {
   question_label: string;
+  kind: "mistake" | "unclear" | "missing_detail";
+  status: ConcernStatus;
   topic: string;
-  explanation: string;
+  text: string;
+  quote: string | null;
+  detail: "method" | "diagnosis" | "implementation" | "result" | null;
+  /** What the follow-up answer changed. Null if nothing dealt with it. */
+  clarification: {
+    question_label: string;
+    explanation: string;
+    evidence: string | null;
+  } | null;
 }
 
-export interface VerifiedQuote {
-  question_label: string;
-  quote: string;
-  missing_details: {
-    category: "method" | "diagnosis" | "implementation" | "result";
-    text: string;
-  }[];
-}
-
-export interface Feedback {
-  strengths: Note[];
-  demonstrated_knowledge_gaps: KnowledgeGapNote[];
-  possible_knowledge_gaps: KnowledgeGapNote[];
-  communication_feedback: Note[];
-  verified_quotes: VerifiedQuote[];
-  suggested_explanations: Note[];
-}
-
-export interface QuestionFeedback {
+export interface AnswerReview {
   label: string;
   question: Question;
   status: "analyzed" | "not_analyzed" | "skipped";
   answer: string | null;
-  feedback: Feedback | null;
+  strengths: string[];
+  concerns: ReportConcern[];
+  communication: string[];
+  experience_quotes: string[];
+}
+
+export interface QuestionGroup {
+  original: AnswerReview;
+  follow_up: AnswerReview | null;
+  suggested_explanation: string | null;
+}
+
+export interface PracticeItem {
+  kind: ReportConcern["kind"] | "skipped" | "not_analyzed";
+  text: string;
+  question_labels: string[];
 }
 
 export interface FeedbackReport {
@@ -95,9 +104,12 @@ export interface FeedbackReport {
     follow_ups_skipped: number;
     answers_not_analyzed: number;
   };
-  summary: Feedback;
-  recommendations: string[];
-  questions: QuestionFeedback[];
+  strengths: Note[];
+  priorities: ReportConcern[];
+  more_priorities: number;
+  communication: Note[];
+  practice_plan: PracticeItem[];
+  questions: QuestionGroup[];
 }
 
 export interface ErrorBody {

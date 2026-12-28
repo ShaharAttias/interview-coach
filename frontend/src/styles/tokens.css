@@ -1,0 +1,42 @@
+/* Design tokens. Change the look here, not in the component styles. */
+:root {
+  /* One neutral ground, one ink, one accent. */
+  --page: #f7f6f7;
+  --surface: #ffffff;
+  --ink: #25223a;
+  --muted: #64616f;
+  --line: #dfdce2;
+  --line-strong: #88848f; /* Under fields: 3:1 on the page */
+  --accent: #6558d3; /* The microphone, the selected option and focus */
+  --lavender: #eeebfa; /* The microphone button */
+  --lavender-line: #c3baee;
+
+  /* Meaning. Always shown together with an icon or a label. */
+  --good: #1b6a4c;
+  --unclear: #81500a;
+  --mistake: #a82c49;
+
+  /* Type. Both families are drawn for Hebrew and Latin, so the two languages
+     look like one voice. The serif speaks; the sans explains. */
+  --serif: "Frank Ruhl Libre Variable", "Times New Roman", serif;
+  --sans: "IBM Plex Sans Hebrew", "Helvetica Neue", Arial, sans-serif;
+  --text-small: 0.875rem;
+  --text-lead: 1.1875rem;
+  --text-large: 1.375rem;
+  --text-h2: 2rem;
+  --text-h1: clamp(2.5rem, 1.7rem + 3.4vw, 4rem);
+
+  /* Space */
+  --space-1: 0.375rem;
+  --space-2: 0.75rem;
+  --space-3: 1.25rem;
+  --space-4: 2rem;
+  --space-5: 3.25rem;
+  --space-6: 6rem;
+  --gutter: clamp(1.25rem, 4vw, 2.5rem);
+  --column: min(40rem, 100% - 2 * var(--gutter));
+
+  /* Interaction */
+  --focus: 2px solid var(--accent);
+  --fast: 180ms ease-out;
+}

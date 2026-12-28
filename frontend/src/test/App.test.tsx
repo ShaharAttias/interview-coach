@@ -1,7 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { FeedbackReport, InterviewView, Question } from "../api/types";
+import type {
+  AnswerReview,
+  FeedbackReport,
+  InterviewView,
+  Question,
+  ReportConcern,
+} from "../api/types";
 import { App } from "../App";
 
 // These tests replace fetch, so they run without a backend.
@@ -306,32 +312,57 @@ test("exit asks first, and reports a failed deletion", async () => {
 
 // Report
 
-const EMPTY_FEEDBACK = {
-  strengths: [],
-  demonstrated_knowledge_gaps: [],
-  possible_knowledge_gaps: [],
-  communication_feedback: [],
-  verified_quotes: [],
-  suggested_explanations: [],
+const MISTAKE: ReportConcern = {
+  question_label: "1",
+  kind: "mistake",
+  status: "unresolved",
+  topic: "אינדקסים",
+  text: "חיפוש בלי אינדקס סורק את כל המסמכים.",
+  quote: "a search is  always O(1), I, I think",
+  detail: null,
+  clarification: null,
 };
 
-const FEEDBACK = {
-  ...EMPTY_FEEDBACK,
-  demonstrated_knowledge_gaps: [
-    { question_label: "1", topic: "אינדקסים", explanation: "טעות" },
-  ],
-  possible_knowledge_gaps: [
-    { question_label: "1", topic: "Caching", explanation: "לא ברור" },
-  ],
-  verified_quotes: [
-    {
-      question_label: "1",
-      quote: "the search  was slow, I, I fixed it",
-      missing_details: [{ category: "method" as const, text: "לא צוין באיזו דרך פעלת." }],
-    },
-  ],
-  suggested_explanations: [{ question_label: "1", text: "הסבר כללי" }],
+const PARTIAL: ReportConcern = {
+  ...MISTAKE,
+  kind: "unclear",
+  status: "partially_resolved",
+  topic: "Input validation",
+  text: "לא הוסבר איך הקלט נבדק.",
+  quote: null,
+  clarification: {
+    question_label: "1.1",
+    explanation: "הוסבר מה נבדק, אבל לא מה קורה בשגיאה.",
+    evidence: "I validate every POST",
+  },
 };
+
+const RESOLVED: ReportConcern = {
+  ...MISTAKE,
+  status: "resolved",
+  topic: "Status codes",
+  text: "RESOLVED-TEXT",
+  quote: "always return 200",
+  clarification: {
+    question_label: "1.1",
+    explanation: "התיקון הוסבר.",
+    evidence: "400 for bad input",
+  },
+};
+
+function review(id: number, changes: Partial<AnswerReview> = {}): AnswerReview {
+  return {
+    label: String(id),
+    question: question(id),
+    status: "analyzed",
+    answer: `Answer ${id}`,
+    strengths: [],
+    concerns: [],
+    communication: [],
+    experience_quotes: [],
+    ...changes,
+  };
+}
 
 const REPORT: FeedbackReport = {
   session_id: "abc",
@@ -341,19 +372,37 @@ const REPORT: FeedbackReport = {
   notice: "המשוב נועד לתרגול בלבד.",
   statistics: {
     total_questions: 10,
-    answered_questions: 2,
-    skipped_questions: 8,
-    follow_ups_asked: 0,
-    follow_ups_answered: 0,
+    answered_questions: 3,
+    skipped_questions: 7,
+    follow_ups_asked: 1,
+    follow_ups_answered: 1,
     follow_ups_skipped: 0,
     answers_not_analyzed: 1,
   },
-  summary: FEEDBACK,
-  recommendations: ["כדאי לחזור על הנושא"],
+  strengths: [{ question_label: "2", text: "הסבר ברור של caching" }],
+  priorities: [MISTAKE, PARTIAL],
+  more_priorities: 2,
+  communication: [{ question_label: "1", text: "כדאי להתחיל במסקנה" }],
+  practice_plan: [
+    { kind: "mistake", text: "כדאי לחזור על אינדקסים", question_labels: ["1", "1.1"] },
+  ],
   questions: [
-    { label: "1", question: question(1), status: "analyzed", answer: "Answer one", feedback: FEEDBACK },
-    { label: "2", question: question(2), status: "not_analyzed", answer: "Answer two", feedback: null },
-    { label: "3", question: question(3), status: "skipped", answer: null, feedback: null },
+    {
+      original: review(1, { concerns: [MISTAKE, PARTIAL, RESOLVED] }),
+      follow_up: review(11, { label: "1.1", answer: "Follow-up answer" }),
+      suggested_explanation: "הסבר כללי",
+    },
+    { original: review(2), follow_up: null, suggested_explanation: null },
+    {
+      original: review(3, { status: "not_analyzed" }),
+      follow_up: null,
+      suggested_explanation: null,
+    },
+    {
+      original: review(4, { status: "skipped", answer: null }),
+      follow_up: null,
+      suggested_explanation: null,
+    },
   ],
 };
 
@@ -364,36 +413,105 @@ const completed = view({
   completed_questions: 10,
 });
 
-test("the report shows the backend's feedback in separate sections", async () => {
+async function openReport(report: FeedbackReport = REPORT) {
+  await openInterview();
+  replies = [{ body: completed }, { body: report }];
+  await user.click(await button("Skip question"));
+  await screen.findByRole("heading", { name: "Your coaching report" });
+}
+
+const region = (name: string) => within(screen.getByRole("region", { name }));
+const group = (id: number) => document.getElementById(`question-${id}`) as HTMLDetailsElement;
+
+test("a report that fails to load can be loaded again", async () => {
   await openInterview();
   replies = [{ body: completed }, "offline", { body: REPORT }];
   await user.click(await button("Skip question"));
   await user.click(await button("Load report again"));
   await screen.findByRole("heading", { name: "Your coaching report" });
+});
 
-  const region = (name: string) => within(screen.getByRole("region", { name }));
-  expect(region("Mistakes to correct").getByText("אינדקסים")).toBeTruthy();
-  expect(region("Mistakes to correct").queryByText("Caching")).toBeNull();
-  expect(region("Possibly unclear").getByText("Caching")).toBeTruthy();
-  expect(region("Strengths").getByText("No specific strengths were noted.")).toBeTruthy();
+test("the report leads with insights, then the details", async () => {
+  await openReport();
 
-  const experience = region("Your experience");
-  expect(experience.getByRole("blockquote").textContent).toBe(
-    "the search  was slow, I, I fixed it",
-  );
-  expect(experience.queryByText("הסבר כללי")).toBeNull();
-  expect(region("Suggested explanations").getByText("הסבר כללי")).toBeTruthy();
+  expect(
+    screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
+  ).toEqual([
+    "What you did well",
+    "What to work on first",
+    "How to explain it better",
+    "Your practice plan",
+    "Question by question",
+  ]);
+
+  // Facts only: 3 answers and 1 follow-up answer, of which 1 was not analyzed.
+  expect(screen.getByText("Questions answered").nextSibling!.textContent).toBe("3 of 10");
+  expect(screen.getByText("Answers analyzed").nextSibling!.textContent).toBe("3 of 4");
+  expect(document.body.textContent).not.toMatch(/\bscore|%|\bhir(e|ing)\b|\breadiness/i);
   expect(screen.getByText("המשוב נועד לתרגול בלבד.").closest("[dir=rtl]")).toBeTruthy();
+  expect(screen.getByText(/2 more points appear/)).toBeTruthy();
+});
 
-  const questions = region("Question by question");
-  expect(questions.getByText("Not analyzed")).toBeTruthy();
-  expect(questions.getByText("Skipped")).toBeTruthy();
-  expect(questions.getByText("Answer two")).toBeTruthy();
+test("mistakes, open points and resolved points are told apart", async () => {
+  await openReport();
+  const first = region("What to work on first");
 
-  const details = document.getElementById("question-1") as HTMLDetailsElement;
-  expect(details.open).toBe(false);
-  await user.click(region("Mistakes to correct").getByRole("button", { name: "Question 1" }));
-  expect(details.open).toBe(true);
+  expect(first.getByText("Mistake to correct")).toBeTruthy();
+  expect(
+    first.getByText("Unclear or incomplete, partly addressed in the follow-up"),
+  ).toBeTruthy();
+  expect(first.queryByText("RESOLVED-TEXT")).toBeNull();
+
+  // Quotes appear exactly as returned.
+  expect(first.getAllByRole("blockquote").map((quote) => quote.textContent)).toEqual([
+    "a search is  always O(1), I, I think",
+    "I validate every POST",
+  ]);
+
+  // The corrected mistake stays visible, in its question only.
+  const details = within(group(1));
+  expect(details.getByText("Mistake, corrected in the follow-up")).toBeTruthy();
+  expect(details.getByText("always return 200")).toBeTruthy();
+  expect(details.getByText("400 for bad input")).toBeTruthy();
+  expect(details.getByText("2 to work on")).toBeTruthy();
+});
+
+test("each question groups its follow-up and opens on request", async () => {
+  await openReport();
+  const first = group(1);
+
+  expect(first.open).toBe(false);
+  expect(within(first).getByText("Answer 1")).toBeTruthy();
+  expect(within(first).getByText("Follow-up answer")).toBeTruthy();
+  expect(within(first).getByText("הסבר כללי")).toBeTruthy();
+
+  await user.click(
+    region("Your practice plan").getByRole("button", { name: "Question 1, follow-up" }),
+  );
+  expect(first.open).toBe(true);
+
+  expect(within(group(3)).getByText("Not analyzed")).toBeTruthy();
+  expect(within(group(3)).getByText("Answer 3")).toBeTruthy();
+  expect(within(group(4)).getByText("Skipped")).toBeTruthy();
+});
+
+test("empty categories are left out", async () => {
+  await openReport({
+    ...REPORT,
+    strengths: [],
+    priorities: [],
+    more_priorities: 0,
+    communication: [],
+    practice_plan: [],
+    questions: [REPORT.questions[1]],
+  });
+
+  expect(
+    screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
+  ).toEqual(["What to work on first", "Question by question"]);
+  expect(screen.getByText("The analyzed answers have no open points.")).toBeTruthy();
+  expect(within(group(2)).getByText("Nothing open")).toBeTruthy();
+  expect(within(group(2)).queryByText("To work on")).toBeNull();
 });
 
 test("starting a new interview deletes the old one after confirmation", async () => {
@@ -403,7 +521,24 @@ test("starting a new interview deletes the old one after confirmation", async ()
   await user.click(await button("Start new interview"));
   expect(paths()).not.toContain("DELETE /abc");
 
-  await user.click(await button("Delete and start new"));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(
+    dialog.getByText(
+      "Starting a new interview will remove your current answers and feedback from the application's temporary memory.",
+    ),
+  ).toBeTruthy();
+
+  // Cancel keeps the report.
+  await user.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("heading", { name: "Your coaching report" })).toBeTruthy();
+  expect(paths()).not.toContain("DELETE /abc");
+
+  await user.click(await button("Start new interview"));
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Start new interview",
+    }),
+  );
   expect(await button("Start interview")).toBeTruthy();
   await waitFor(() => expect(paths()).toContain("DELETE /abc"));
 });

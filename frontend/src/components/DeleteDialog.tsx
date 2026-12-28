@@ -5,6 +5,7 @@ interface Props {
   title: string;
   message: string;
   confirmLabel: string;
+  confirmVariant?: "danger" | "primary";
   onDelete: () => Promise<void>;
   onLeave: () => void;
   onCancel: () => void;
@@ -15,6 +16,7 @@ export function DeleteDialog({
   title,
   message,
   confirmLabel,
+  confirmVariant = "danger",
   onDelete,
   onLeave,
   onCancel,
@@ -56,7 +58,7 @@ export function DeleteDialog({
           Cancel
         </Button>
         {failed && <Button onClick={onLeave}>Leave without deleting</Button>}
-        <Button variant="danger" onClick={confirm} disabled={deleting}>
+        <Button variant={confirmVariant} onClick={confirm} disabled={deleting}>
           {deleting && <Spinner />}
           {confirmLabel}
         </Button>

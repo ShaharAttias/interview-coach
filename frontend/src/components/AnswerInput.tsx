@@ -1,7 +1,7 @@
 import { Mic, MicOff, Square } from "lucide-react";
 import type { Language } from "../api/types";
 import type { SpeechInput, SpeechStatus } from "../hooks/useSpeechInput";
-import { Button, Content, Spinner } from "./ui";
+import { Content, directionOf, Spinner } from "./ui";
 
 export const MAX_ANSWER_LENGTH = 20000; // The backend's limit
 
@@ -41,76 +41,97 @@ interface Props {
   language: Language;
   value: string;
   locked: boolean;
+  /** The answer was sent and the server is working on it. */
+  busy: boolean;
   speech: SpeechInput;
   onChange: (value: string) => void;
 }
 
-/** The answer box, with the microphone as part of it. */
-export function AnswerInput({ language, value, locked, speech, onChange }: Props) {
+/** The microphone, and the text it writes to. Typing always works as well. */
+export function AnswerInput({
+  language,
+  value,
+  locked,
+  busy,
+  speech,
+  onChange,
+}: Props) {
   const { status, interim, isActive } = speech;
   const listening = status === "listening";
 
   return (
     <div className="answer">
-      <label htmlFor="answer">Your answer</label>
-      <div className={`answer-panel ${listening ? "is-listening" : ""}`}>
-        <textarea
-          id="answer"
-          className="spoken"
-          rows={6}
-          lang={language}
-          dir={language === "he" ? "rtl" : "ltr"}
-          maxLength={MAX_ANSWER_LENGTH}
-          value={value}
-          readOnly={locked}
-          placeholder={locked ? "" : "Answer as you would out loud"}
-          onChange={(event) => onChange(event.target.value)}
-        />
+      {busy && (
+        <div className="mic-busy" aria-hidden="true">
+          <Spinner />
+        </div>
+      )}
 
-        {interim && (
-          <Content language={language} className="interim spoken">
-            {interim}
-          </Content>
-        )}
-
-        {!locked && (
-          <div className="speech">
-            {status === "unavailable" ? (
-              <MicOff size={20} aria-hidden="true" />
-            ) : (
-              <Button
-                className="mic"
-                onClick={isActive ? speech.stop : speech.start}
-                disabled={status === "processing"}
-              >
-                {status === "processing" ? (
-                  <Spinner />
-                ) : isActive ? (
-                  <Square size={16} fill="currentColor" aria-hidden="true" />
-                ) : (
-                  <Mic size={20} aria-hidden="true" />
-                )}
-                {isActive ? "Stop speaking" : "Start speaking"}
-              </Button>
-            )}
-            <p
-              role="status"
-              className={PROBLEMS.includes(status) ? "speech-problem" : undefined}
+      {!locked && (
+        <div className="speech">
+          {status !== "unavailable" && (
+            <button
+              type="button"
+              className={`mic ${listening ? "is-listening" : ""}`}
+              onClick={isActive ? speech.stop : speech.start}
+              disabled={status === "processing"}
             >
-              {listening && <span className="listening-dot" aria-hidden="true" />}
-              {STATUS_TEXT[status]}
+              {status === "processing" ? (
+                <Spinner />
+              ) : isActive ? (
+                <Square size={18} fill="currentColor" aria-hidden="true" />
+              ) : (
+                <Mic size={18} aria-hidden="true" />
+              )}
+              {isActive ? "Stop speaking" : "Start speaking"}
+            </button>
+          )}
+          <p
+            role="status"
+            className={PROBLEMS.includes(status) ? "speech-problem" : undefined}
+          >
+            {status === "unavailable" && <MicOff size={18} aria-hidden="true" />}
+            {STATUS_TEXT[status]}
+          </p>
+        </div>
+      )}
+
+      <div className="answer-text">
+        <label htmlFor="answer" dir={directionOf(language)}>
+          Your answer
+        </label>
+        <div className="answer-panel">
+          <textarea
+            id="answer"
+            rows={4}
+            lang={language}
+            dir={directionOf(language)}
+            maxLength={MAX_ANSWER_LENGTH}
+            value={value}
+            readOnly={locked}
+            placeholder={locked ? "" : "Speak, or type your answer here"}
+            onChange={(event) => onChange(event.target.value)}
+          />
+          {interim && (
+            <Content language={language} className="interim">
+              {interim}
+            </Content>
+          )}
+        </div>
+        {!locked && status !== "unavailable" && (
+          <div className="hint">
+            <p>
+              <strong>
+                Review your transcript before submitting, especially technical terms.
+              </strong>
+            </p>
+            <p>
+              Your browser turns speech into text, and may send the audio to an
+              external service to do it. InterviewCoach receives only the text.
             </p>
           </div>
         )}
       </div>
-
-      {!locked && status !== "unavailable" && (
-        <p className="hint">
-          Review your transcript before submitting, especially technical terms.
-          Your browser turns speech into text, and may send the audio to an
-          external service to do it. InterviewCoach receives only the text.
-        </p>
-      )}
     </div>
   );
 }
