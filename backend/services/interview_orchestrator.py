@@ -8,8 +8,9 @@ Known limitations:
 - Off-topic answers: the Interviewer may follow up on what the candidate said
   instead of returning to the original question.
 - History tool: the model decides whether to use it. In the live smoke test it
-  never did, so the tool is proven only by mocked tests. Identical follow-ups are
-  blocked in Python, but the same question in other words is not.
+  never did, so the tool is proven only by mocked tests.
+- Repeated follow-ups: questions with almost the same words are blocked in Python,
+  but the same question in completely different words is not.
 - If the Coach recommends no follow-up, the Interviewer is not asked.
 - Sessions are lost on restart, and stay in memory until then.
 """
@@ -122,8 +123,11 @@ class InterviewOrchestrator:
 
         if session.status == SessionStatus.ANALYZING:
             answered = session.answers[session.current_question.id]
+            original = session.original_answer()
+            # A follow-up is analyzed only against its own original answer.
+            previous = [] if original else session.related_answers()
             session.record_analysis(
-                analyze_answer(context, answered, session.related_answers())
+                analyze_answer(context, answered, previous, original)
             )
 
         follow_up = self._choose_follow_up(session, context)
@@ -152,13 +156,15 @@ class InterviewOrchestrator:
         if not analysis.follow_up_recommended or not session.can_follow_up():
             return None
 
+        answered = session.answers[question_id]
         decision = decide_follow_up(
             context,
-            session.answers[question_id],
+            answered,
             analysis,
-            session.earlier_answers()
+            session.earlier_answers(),
+            [question.text for question in session.follow_ups]
         )
-        return build_follow_up_text(decision, context.language)
+        return build_follow_up_text(decision, context.language, answered)
 
     def _get(self, session_id: str) -> InterviewSession:
         session = self._sessions.get(session_id)

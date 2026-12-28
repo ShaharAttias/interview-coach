@@ -2,14 +2,31 @@
 
 Everything here is plain Python: no model is called, so the report cannot add
 claims that are not already in the session.
+
+The steps are:
+1. Review every answer. A concern from an original answer also gets the status
+   that the analysis of its follow-up gave it.
+2. Choose what matters most: strengths, priorities and communication advice.
+3. Turn all concerns that are still open into a practice plan.
 """
+from collections.abc import Iterable
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from agents.coach_agent import MISSING_DETAIL_TEXTS
+from core.output_validation import is_similar
+from models import Concern, FollowUpAnalysis, MissingDetail, Question, list_concerns
 from services.interview_session import InterviewSession, SessionError, SessionStatus
-from models import MissingDetail, Question
+
+# The report starts with a short selection. Everything else stays available in
+# the question-by-question part.
+MAX_STRENGTHS = 4
+MAX_PRIORITIES = 5
+MAX_COMMUNICATION = 3
+MAX_PRACTICE = 6
+
+ConcernStatus = Literal["unresolved", "partially_resolved", "resolved"]
 
 
 class Note(BaseModel):
@@ -17,48 +34,60 @@ class Note(BaseModel):
     text: str
 
 
-class KnowledgeGapNote(BaseModel):
-    question_label: str
-    topic: str
+class Clarification(BaseModel):
+    """What the follow-up answer changed about a concern."""
+
+    question_label: str = Field(description='The follow-up, such as "2.1".')
     explanation: str
+    evidence: str | None = Field(
+        description="Exact words from the follow-up answer. Null if unresolved."
+    )
 
 
-class MissingDetailNote(BaseModel):
-    category: MissingDetail
+class ReportConcern(BaseModel):
+    question_label: str = Field(description="The answer that has this concern.")
+    kind: Literal["mistake", "unclear", "missing_detail"] = Field(
+        description='Only "mistake" means that something incorrect was said.'
+    )
+    status: ConcernStatus
+    topic: str
     text: str
-
-
-class VerifiedQuote(BaseModel):
-    """The candidate's exact words, and the details they did not mention."""
-
-    question_label: str
-    quote: str
-    missing_details: list[MissingDetailNote]
-
-
-class Feedback(BaseModel):
-    """Used for one question, and again for the whole interview."""
-
-    strengths: list[Note]
-    demonstrated_knowledge_gaps: list[KnowledgeGapNote] = Field(
-        description="The answer said something incorrect."
-    )
-    possible_knowledge_gaps: list[KnowledgeGapNote] = Field(
-        description="Something was missing or unclear. This is not a mistake."
-    )
-    communication_feedback: list[Note]
-    verified_quotes: list[VerifiedQuote]
-    suggested_explanations: list[Note] = Field(
-        description="General explanations, not the candidate's experience."
+    quote: str | None = Field(description="The incorrect words, for a mistake.")
+    detail: MissingDetail | None = Field(description="Only for a missing detail.")
+    clarification: Clarification | None = Field(
+        description="Null if no analyzed follow-up answer dealt with it."
     )
 
 
-class QuestionFeedback(BaseModel):
+class AnswerReview(BaseModel):
     label: str = Field(description='"2" for a question, "2.1" for its follow-up.')
     question: Question
     status: Literal["analyzed", "not_analyzed", "skipped"]
     answer: str | None = Field(description="Null when the question was skipped.")
-    feedback: Feedback | None = Field(description='Set only when "analyzed".')
+
+    # Empty unless the answer was analyzed.
+    strengths: list[str] = []
+    concerns: list[ReportConcern] = []
+    communication: list[str] = []
+    experience_quotes: list[str] = []
+
+
+class QuestionGroup(BaseModel):
+    """An original question together with its follow-up."""
+
+    original: AnswerReview
+    follow_up: AnswerReview | None
+    suggested_explanation: str | None = Field(
+        description="General knowledge, not the candidate's experience."
+    )
+
+
+class PracticeItem(BaseModel):
+    kind: Literal[
+        "mistake", "unclear", "missing_detail", "skipped", "not_analyzed"
+    ]
+    text: str
+    question_labels: list[str]
 
 
 class ReportStatistics(BaseModel):
@@ -78,9 +107,16 @@ class FeedbackReport(BaseModel):
     interview_type: Literal["technical", "behavioral", "mixed"]
     notice: str
     statistics: ReportStatistics
-    summary: Feedback = Field(description="All feedback, in interview order.")
-    recommendations: list[str]
-    questions: list[QuestionFeedback]
+    strengths: list[Note]
+    priorities: list[ReportConcern] = Field(
+        description="The most important concerns that are not resolved."
+    )
+    more_priorities: int = Field(
+        description="Open concerns that appear only in the questions."
+    )
+    communication: list[Note]
+    practice_plan: list[PracticeItem]
+    questions: list[QuestionGroup]
 
 
 NOTICES = {
@@ -95,160 +131,287 @@ NOTICES = {
     ),
 }
 
-RECOMMENDATIONS = {
+PRACTICE_TEXTS = {
     "en": {
-        "demonstrated": "Review {topic}: there was a mistake (questions: {labels}).",
-        "possible": (
-            "Practice explaining {topic} more fully: something was missing or "
-            "unclear (questions: {labels})."
+        "mistake": "Review this, then explain it in your own words: {topic}",
+        "unclear": "Practice a fuller explanation: {topic}",
+        "missing_detail": (
+            "Prepare a complete example: {topic}. Include {details}."
         ),
-        "communication": (
-            "Answer these questions again using the communication feedback: "
-            "{labels}."
-        ),
-        "details": (
-            "Prepare the missing details for the experiences you mentioned "
-            "(questions: {labels})."
-        ),
-        "skipped": "Practice the questions you skipped: {labels}.",
-        "not_analyzed": (
-            "These answers could not be analyzed, so review them yourself: "
-            "{labels}."
-        ),
+        "skipped": "Try answering the questions you skipped.",
+        "not_analyzed": "Review the answers that could not be analyzed.",
     },
     "he": {
-        "demonstrated": "כדאי לחזור על הנושא {topic}: הייתה טעות (שאלות: {labels}).",
-        "possible": (
-            "כדאי לתרגל הסבר מלא יותר של הנושא {topic}: משהו היה חסר או לא ברור "
-            "(שאלות: {labels})."
+        "mistake": "כדאי לחזור על הנושא ולהסביר אותו שוב: {topic}",
+        "unclear": "כדאי לתרגל הסבר מלא יותר: {topic}",
+        "missing_detail": (
+            "כדאי להכין דוגמה מלאה: {topic}. חשוב לכלול: {details}."
         ),
-        "communication": (
-            "כדאי לענות שוב על השאלות האלה לפי המשוב על אופן ההסבר: {labels}."
-        ),
-        "details": (
-            "כדאי להכין את הפרטים החסרים על הניסיון שהזכרת (שאלות: {labels})."
-        ),
-        "skipped": "כדאי לתרגל את השאלות שדילגת עליהן: {labels}.",
-        "not_analyzed": (
-            "לא ניתן היה לנתח את התשובות האלה, ולכן כדאי לעבור עליהן באופן "
-            "עצמאי: {labels}."
-        ),
+        "skipped": "כדאי לנסות לענות על השאלות שדילגת עליהן.",
+        "not_analyzed": "כדאי לעבור על התשובות שלא היה אפשר לנתח.",
+    },
+}
+
+DETAIL_NAMES: dict[str, dict[MissingDetail, str]] = {
+    "en": {
+        "method": "the approach you took",
+        "diagnosis": "how the cause was found",
+        "implementation": "the practical steps",
+        "result": "the outcome",
+    },
+    "he": {
+        "method": "הדרך שבחרת",
+        "diagnosis": "איך נמצאה הסיבה",
+        "implementation": "הצעדים המעשיים",
+        "result": "התוצאה",
     },
 }
 
 
-def label_questions(session: InterviewSession) -> list[tuple[str, Question]]:
-    """List the questions in interview order: "1", "1.1", "2" and so on."""
-    follow_ups = {q.parent_question_id: q for q in session.follow_ups}
-    labeled = []
-
-    for number, question in enumerate(session.plan.questions, start=1):
-        labeled.append((str(number), question))
-
-        if question.id in follow_ups:
-            labeled.append((f"{number}.1", follow_ups[question.id]))
-
-    return labeled
+# --- Step 1: review every answer ---------------------------------------------
 
 
-def build_question_feedback(
+def describe_concern(
+    concern: Concern,
+    label: str,
+    language: str,
+    follow_up: AnswerReview | None,
+    follow_up_analysis: FollowUpAnalysis | None
+) -> ReportConcern:
+    """Join a concern with the update from the follow-up, if there is one."""
+    updates = follow_up_analysis.concern_updates if follow_up_analysis else []
+    update = next((u for u in updates if u.concern_id == concern.id), None)
+
+    return ReportConcern(
+        question_label=label,
+        kind=concern.kind,
+        status=update.status if update else "unresolved",
+        topic=concern.topic,
+        text=concern.explanation or MISSING_DETAIL_TEXTS[language][concern.detail],
+        quote=concern.quote,
+        detail=concern.detail,
+        clarification=Clarification(
+            question_label=follow_up.label,
+            explanation=update.explanation,
+            evidence=update.evidence
+        ) if update else None
+    )
+
+
+def review_answer(
     session: InterviewSession,
     label: str,
     question: Question
-) -> QuestionFeedback:
+) -> AnswerReview:
+    """Everything about one answer, except its concerns."""
     answered = session.answers.get(question.id)
     analysis = session.analyses.get(question.id)
 
     if analysis is None:
-        return QuestionFeedback(
+        return AnswerReview(
             label=label,
             question=question,
             status="not_analyzed" if answered else "skipped",
-            answer=answered.answer if answered else None,
-            feedback=None
+            answer=answered.answer if answered else None
         )
 
-    def notes(texts: list[str]) -> list[Note]:
-        return [Note(question_label=label, text=text) for text in texts]
-
-    def gaps(certainty: str) -> list[KnowledgeGapNote]:
-        return [
-            KnowledgeGapNote(
-                question_label=label,
-                topic=gap.topic,
-                explanation=gap.explanation
-            )
-            for gap in analysis.knowledge_gaps if gap.certainty == certainty
-        ]
-
-    detail_texts = MISSING_DETAIL_TEXTS[session.config.language]
-
-    return QuestionFeedback(
+    return AnswerReview(
         label=label,
         question=question,
         status="analyzed",
         answer=answered.answer,
-        feedback=Feedback(
-            strengths=notes(analysis.strengths),
-            demonstrated_knowledge_gaps=gaps("demonstrated"),
-            possible_knowledge_gaps=gaps("possible"),
-            communication_feedback=notes(analysis.communication_issues),
-            verified_quotes=[
-                VerifiedQuote(
-                    question_label=label,
-                    quote=experience.quote,
-                    missing_details=[
-                        MissingDetailNote(category=detail, text=detail_texts[detail])
-                        for detail in experience.missing_details
-                    ]
-                )
-                for experience in analysis.demonstrated_experience
-            ],
-            suggested_explanations=notes([analysis.suggested_answer])
-        )
+        strengths=analysis.strengths,
+        communication=analysis.communication_issues,
+        experience_quotes=analysis.experience_quotes
     )
 
 
-def summarize(questions: list[QuestionFeedback]) -> Feedback:
-    """Join the lists of all questions. Nothing is merged or reworded."""
-    return Feedback(**{
-        name: [
-            item
-            for question in questions if question.feedback
-            for item in getattr(question.feedback, name)
+def review_question(
+    session: InterviewSession,
+    number: int,
+    question: Question
+) -> QuestionGroup:
+    language = session.config.language
+    follow_up_question = next(
+        (q for q in session.follow_ups if q.parent_question_id == question.id), None
+    )
+    original = review_answer(session, str(number), question)
+    analysis = session.analyses.get(question.id)
+    follow_up = None
+    follow_up_analysis = None
+
+    if follow_up_question:
+        follow_up = review_answer(session, f"{number}.1", follow_up_question)
+        follow_up_analysis = session.analyses.get(follow_up_question.id)
+
+    if analysis:
+        original.concerns = [
+            describe_concern(
+                concern, original.label, language, follow_up, follow_up_analysis
+            )
+            for concern in list_concerns(question, analysis)
         ]
-        for name in Feedback.model_fields
-    })
+
+    if follow_up_analysis:
+        # The original already tracks these missing details, with their status.
+        tracked = analysis.missing_details
+        follow_up.concerns = [
+            describe_concern(concern, follow_up.label, language, None, None)
+            for concern in list_concerns(follow_up_question, follow_up_analysis)
+            if concern.detail is None or concern.detail not in tracked
+        ]
+
+    # The explanation after a follow-up covers the original question as well.
+    latest = follow_up_analysis or analysis
+
+    return QuestionGroup(
+        original=original,
+        follow_up=follow_up,
+        suggested_explanation=latest.suggested_answer if latest else None
+    )
 
 
-def build_recommendations(
-    questions: list[QuestionFeedback],
-    summary: Feedback,
-    language: str
-) -> list[str]:
-    texts = RECOMMENDATIONS[language]
-    result = []
+# --- Step 2: choose what matters most ----------------------------------------
 
-    def add(kind: str, labels: list[str], topic: str = "") -> None:
+
+def select_notes(
+    answers: list[AnswerReview],
+    field: Literal["strengths", "communication"],
+    limit: int
+) -> list[Note]:
+    """Take the first point of every answer, then the second ones, and so on.
+
+    The Coach lists the most important point first. Similar texts appear once.
+    """
+    notes = [
+        (position, Note(question_label=answer.label, text=text))
+        for answer in answers
+        for position, text in enumerate(getattr(answer, field))
+    ]
+    selected: list[Note] = []
+
+    for _, note in sorted(notes, key=lambda item: item[0]):  # Keeps answer order
+        if not any(is_similar(note.text, other.text) for other in selected):
+            selected.append(note)
+
+    return selected[:limit]
+
+
+def rank_open_concerns(answers: list[AnswerReview]) -> list[ReportConcern]:
+    """Mistakes first, then unclear knowledge, then missing details.
+
+    Within a kind, concerns that nothing has clarified yet come first. A topic
+    that appears in several answers is listed once per kind.
+    """
+    order = {"mistake": 0, "unclear": 1, "missing_detail": 2}
+    concerns = [
+        concern for answer in answers for concern in answer.concerns
+        if concern.status != "resolved"
+    ]
+    concerns.sort(key=lambda concern: (
+        order[concern.kind], concern.status == "partially_resolved"
+    ))
+
+    ranked: list[ReportConcern] = []
+    for concern in concerns:
+        if not any(is_same_concern(concern, other) for other in ranked):
+            ranked.append(concern)
+
+    return ranked
+
+
+def is_same_concern(first: ReportConcern, second: ReportConcern) -> bool:
+    return (
+        first.kind == second.kind
+        and first.detail == second.detail
+        and is_similar(first.topic, second.topic)
+    )
+
+
+# --- Step 3: the practice plan -----------------------------------------------
+
+
+def unique(values: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys(values))  # Keeps the order
+
+
+def build_practice_plan(
+    session: InterviewSession,
+    answers: list[AnswerReview],
+    ranked: list[ReportConcern]
+) -> list[PracticeItem]:
+    """One item per topic, from all open concerns, not only the priorities."""
+    language = session.config.language
+    texts = PRACTICE_TEXTS[language]
+    every_open = [
+        concern for answer in answers for concern in answer.concerns
+        if concern.status != "resolved"
+    ]
+    items: list[PracticeItem] = []
+    covered: list[ReportConcern] = []
+
+    for concern in ranked:
+        # A mistake and an unclear point on one topic need the same practice.
+        # Preparing an example is a different task.
+        if any(
+            is_similar(concern.topic, other.topic)
+            and (concern.detail is None) == (other.detail is None)
+            for other in covered
+        ):
+            continue
+
+        covered.append(concern)
+        same = [
+            other for other in every_open
+            if other.kind == concern.kind and is_similar(other.topic, concern.topic)
+        ]
+        details = unique(
+            DETAIL_NAMES[language][other.detail] for other in same if other.detail
+        )
+
+        items.append(PracticeItem(
+            kind=concern.kind,
+            text=texts[concern.kind].format(
+                topic=concern.topic, details=", ".join(details)
+            ),
+            question_labels=unique(other.question_label for other in same)
+        ))
+
+    items = items[:MAX_PRACTICE]
+
+    for status in ("skipped", "not_analyzed"):
+        labels = [answer.label for answer in answers if answer.status == status]
         if labels:
-            unique = ", ".join(dict.fromkeys(labels))  # Keeps the order.
-            result.append(texts[kind].format(topic=topic, labels=unique))
+            items.append(PracticeItem(
+                kind=status, text=texts[status], question_labels=labels
+            ))
 
-    for kind, gaps in (
-        ("demonstrated", summary.demonstrated_knowledge_gaps),
-        ("possible", summary.possible_knowledge_gaps),
-    ):
-        for topic in dict.fromkeys(gap.topic for gap in gaps):
-            add(kind, [g.question_label for g in gaps if g.topic == topic], topic)
+    return items
 
-    add("communication", [n.question_label for n in summary.communication_feedback])
-    add("details", [
-        q.question_label for q in summary.verified_quotes if q.missing_details
-    ])
-    add("skipped", [q.label for q in questions if q.status == "skipped"])
-    add("not_analyzed", [q.label for q in questions if q.status == "not_analyzed"])
 
-    return result
+# --- The report --------------------------------------------------------------
+
+
+def count_answers(
+    session: InterviewSession,
+    answers: list[AnswerReview]
+) -> ReportStatistics:
+    def count(is_follow_up: bool, skipped: bool) -> int:
+        return sum(
+            answer.question.is_follow_up == is_follow_up
+            and (answer.status == "skipped") == skipped
+            for answer in answers
+        )
+
+    return ReportStatistics(
+        total_questions=len(session.plan.questions),
+        answered_questions=count(is_follow_up=False, skipped=False),
+        skipped_questions=count(is_follow_up=False, skipped=True),
+        follow_ups_asked=len(session.follow_ups),
+        follow_ups_answered=count(is_follow_up=True, skipped=False),
+        follow_ups_skipped=count(is_follow_up=True, skipped=True),
+        answers_not_analyzed=sum(a.status == "not_analyzed" for a in answers)
+    )
 
 
 def build_report(session: InterviewSession) -> FeedbackReport:
@@ -256,17 +419,19 @@ def build_report(session: InterviewSession) -> FeedbackReport:
         raise SessionError("The report is available after the interview")
 
     questions = [
-        build_question_feedback(session, label, question)
-        for label, question in label_questions(session)
+        review_question(session, number, question)
+        for number, question in enumerate(session.plan.questions, start=1)
     ]
-    summary = summarize(questions)
-
-    def count(is_follow_up: bool, skipped: bool) -> int:
-        return sum(
-            q.question.is_follow_up == is_follow_up
-            and (q.status == "skipped") == skipped
-            for q in questions
-        )
+    answers = [
+        answer for group in questions
+        for answer in (group.original, group.follow_up) if answer
+    ]
+    ranked = rank_open_concerns(answers)
+    priorities = ranked[:MAX_PRIORITIES]
+    open_count = sum(
+        concern.status != "resolved"
+        for answer in answers for concern in answer.concerns
+    )
 
     return FeedbackReport(
         session_id=session.id,
@@ -274,18 +439,11 @@ def build_report(session: InterviewSession) -> FeedbackReport:
         company_name=session.config.company_name,
         interview_type=session.config.interview_type,
         notice=NOTICES[session.config.language],
-        statistics=ReportStatistics(
-            total_questions=len(session.plan.questions),
-            answered_questions=count(is_follow_up=False, skipped=False),
-            skipped_questions=count(is_follow_up=False, skipped=True),
-            follow_ups_asked=len(session.follow_ups),
-            follow_ups_answered=count(is_follow_up=True, skipped=False),
-            follow_ups_skipped=count(is_follow_up=True, skipped=True),
-            answers_not_analyzed=sum(q.status == "not_analyzed" for q in questions)
-        ),
-        summary=summary,
-        recommendations=build_recommendations(
-            questions, summary, session.config.language
-        ),
+        statistics=count_answers(session, answers),
+        strengths=select_notes(answers, "strengths", MAX_STRENGTHS),
+        priorities=priorities,
+        more_priorities=open_count - len(priorities),
+        communication=select_notes(answers, "communication", MAX_COMMUNICATION),
+        practice_plan=build_practice_plan(session, answers, ranked),
         questions=questions
     )

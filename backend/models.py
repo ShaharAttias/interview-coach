@@ -104,19 +104,23 @@ class KnowledgeGap(BaseModel):
     # "possible": something is missing or unclear, so we cannot be sure.
     certainty: Literal["demonstrated", "possible"]
 
+    # The incorrect words. This ties a mistake to the answer that contains it.
+    quote: Annotated[str, Field(min_length=1)] | None
+
+    @model_validator(mode="after")
+    def validate_quote(self) -> Self:
+        if self.certainty == "demonstrated" and self.quote is None:
+            raise ValueError("A demonstrated mistake needs a quote")
+
+        if self.certainty == "possible":
+            self.quote = None  # Something that is missing cannot be quoted.
+
+        return self
+
 
 # Personal details an answer can leave out. Fixed categories, unlike free text,
 # leave the model no room to guess what the missing detail is.
 MissingDetail = Literal["method", "diagnosis", "implementation", "result"]
-
-
-class DemonstratedExperience(BaseModel):
-    """Experience in the candidate's own words, and what they left out."""
-
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    quote: str = Field(min_length=1)
-    missing_details: list[MissingDetail]
 
 
 class CoachAnalysis(BaseModel):
@@ -128,7 +132,10 @@ class CoachAnalysis(BaseModel):
     communication_issues: list[Annotated[str, Field(min_length=1)]]
 
     # Kept apart so that general advice cannot be mistaken for real experience.
-    demonstrated_experience: list[DemonstratedExperience]
+    experience_quotes: list[Annotated[str, Field(min_length=1)]]
+    # Judged on the whole answer. Not attached to a quote on purpose: a detail
+    # outside the quoted words would then look missing.
+    missing_details: list[MissingDetail]
     suggested_answer: str = Field(min_length=1)
 
     # What to clarify. The Interviewer decides and writes the actual question.
@@ -148,16 +155,82 @@ class CoachAnalysis(BaseModel):
                 "A knowledge follow-up needs a knowledge gap"
             )
 
-        if self.follow_up_focus == "experience" and not any(
-            experience.missing_details
-            for experience in self.demonstrated_experience
-        ):
+        if self.follow_up_focus == "experience" and not self.missing_details:
             raise PydanticCustomError(
                 UNSUPPORTED_FOLLOW_UP,
                 "An experience follow-up needs a missing detail"
             )
 
         return self
+
+
+class Concern(BaseModel):
+    """One thing to improve in an answer, with an ID that other data can use."""
+
+    id: str
+    kind: Literal["mistake", "unclear", "missing_detail"]
+    topic: str
+    explanation: str | None = None  # Not used for a missing detail
+    quote: str | None = None  # Only for a mistake
+    detail: MissingDetail | None = None  # Only for a missing detail
+
+
+def list_concerns(question: Question, analysis: CoachAnalysis) -> list[Concern]:
+    """Give every concern an ID such as "q3-gap-1" or "q3-method".
+
+    The IDs are not stored. The same analysis always produces the same ones.
+    """
+    gaps = [
+        Concern(
+            id=f"q{question.id}-gap-{number}",
+            kind="mistake" if gap.certainty == "demonstrated" else "unclear",
+            topic=gap.topic,
+            explanation=gap.explanation,
+            quote=gap.quote
+        )
+        for number, gap in enumerate(analysis.knowledge_gaps, start=1)
+    ]
+    details = [
+        Concern(
+            id=f"q{question.id}-{detail}",
+            kind="missing_detail",
+            topic=question.topic,
+            detail=detail
+        )
+        for detail in dict.fromkeys(analysis.missing_details)
+    ]
+    return gaps + details
+
+
+class ConcernUpdate(BaseModel):
+    """What a follow-up answer changed about one concern from the original."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    concern_id: str
+    status: Literal["resolved", "partially_resolved", "unresolved"]
+    # The words in the follow-up answer that address the concern.
+    evidence: Annotated[str, Field(min_length=1)] | None
+    explanation: str = Field(min_length=1)
+
+
+class FollowUpAnalysis(CoachAnalysis):
+    """The analysis of a follow-up answer.
+
+    The inherited fields describe only the follow-up answer. The analysis of the
+    original answer is never changed: concern_updates are stored next to it.
+    """
+
+    concern_updates: list[ConcernUpdate]
+
+
+class AnalyzedAnswer(AnsweredQuestion):
+    """An original answer and its analysis, as context for its follow-up."""
+
+    analysis: CoachAnalysis
+
+    def concerns(self) -> list[Concern]:
+        return list_concerns(self.question, self.analysis)
 
 
 class FollowUpDecision(BaseModel):
@@ -170,10 +243,10 @@ class FollowUpDecision(BaseModel):
 
     action: Literal["continue", "ask_knowledge", "ask_experience"]
 
-    # ask_knowledge: the model writes the question.
-    knowledge_question: Annotated[str, Field(min_length=1)] | None
+    # The question to show. Python checks it before the candidate sees it.
+    question: Annotated[str, Field(min_length=1, max_length=400)] | None
 
-    # ask_experience: the model picks these and Python writes the question.
+    # ask_experience: what the question is based on.
     quote: Annotated[str, Field(min_length=1)] | None
     missing_detail: MissingDetail | None
 
@@ -181,12 +254,12 @@ class FollowUpDecision(BaseModel):
     def validate_action_fields(self) -> Self:
         required = {
             "continue": set(),
-            "ask_knowledge": {"knowledge_question"},
-            "ask_experience": {"quote", "missing_detail"},
+            "ask_knowledge": {"question"},
+            "ask_experience": {"question", "quote", "missing_detail"},
         }[self.action]
 
         provided = {
-            name for name in ("knowledge_question", "quote", "missing_detail")
+            name for name in ("question", "quote", "missing_detail")
             if getattr(self, name) is not None
         }
 

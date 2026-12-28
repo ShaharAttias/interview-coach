@@ -1,6 +1,6 @@
 """Tests for the REST API and the final report. The agents are mocked.
 
-Run with: python -m unittest -v test_api
+Run with: python -m unittest -v tests.test_api
 """
 import json
 import os
@@ -22,12 +22,26 @@ from api import routes
 from agents.coach_agent import CoachAnalysisError
 from services.interview_orchestrator import InterviewOrchestrator
 from core.llm_client import LLMError
-from models import CoachAnalysis, FollowUpDecision, InterviewPlan
-from tests.test_coach_agent import make_analysis
+from models import CoachAnalysis, FollowUpAnalysis, FollowUpDecision, InterviewPlan
+from tests.test_coach_agent import (
+    make_analysis,
+    make_follow_up_analysis,
+    make_update,
+)
 from tests.test_interviewer_agent import make_config, make_questions
 
 STRONG = CoachAnalysis(**make_analysis())
 VAGUE = CoachAnalysis(**UNCLEAR)
+STRONG_FOLLOW_UP = FollowUpAnalysis(**make_follow_up_analysis([
+    make_update("q1-gap-1", "partially_resolved", "Fewer results"),
+    make_update("q1-method", "resolved", "Fewer results"),
+]))
+WRONG = CoachAnalysis(**make_analysis(knowledge_gaps=[{
+    "topic": "Indexes",
+    "explanation": "Not every query gets faster.",
+    "certainty": "demonstrated",
+    "quote": "Second answer",
+}]))
 
 
 class ApiTestCase(unittest.TestCase):
@@ -272,11 +286,16 @@ class FailureTests(ApiTestCase):
         report = self.get("/report")
         first = report["questions"][0]
         self.assertEqual(
-            (first["status"], first["answer"], first["feedback"]),
-            ("not_analyzed", "My saved answer", None)
+            (first["original"]["status"], first["original"]["answer"]),
+            ("not_analyzed", "My saved answer")
         )
+        self.assertIsNone(first["suggested_explanation"])
         self.assertEqual(report["statistics"]["answers_not_analyzed"], 1)
-        self.assertIn("could not be analyzed", report["recommendations"][-1])
+        self.assertEqual(
+            (report["practice_plan"][-1]["kind"],
+             report["practice_plan"][-1]["question_labels"]),
+            ("not_analyzed", ["1"])
+        )
 
     def test_continue_after_a_failed_decision_keeps_the_analysis(self):
         self.create()
@@ -287,7 +306,9 @@ class FailureTests(ApiTestCase):
         state = self.post("continue")
         self.assertEqual(state["follow_ups_asked"], 0)
         self.skip_from(2)
-        self.assertEqual(self.get("/report")["questions"][0]["status"], "analyzed")
+        self.assertEqual(
+            self.get("/report")["questions"][0]["original"]["status"], "analyzed"
+        )
 
     def test_unexpected_error_hides_and_does_not_log_details(self):
         self.create()
@@ -303,14 +324,9 @@ class FailureTests(ApiTestCase):
 class ReportTests(ApiTestCase):
     def complete(self, **changes):
         """Answer question 1 and its follow-up, then question 2. Skip the rest."""
-        wrong = CoachAnalysis(**make_analysis(knowledge_gaps=[{
-            "topic": "Indexes",
-            "explanation": "Said that every query gets faster.",
-            "certainty": "demonstrated",
-        }]))
         self.create(resume="PRIVATE-RESUME", **changes)
-        self.analyze.side_effect = [VAGUE, STRONG, wrong]
-        states = [self.answer(1), self.answer(11, "Fewer results"),
+        self.analyze.side_effect = [VAGUE, STRONG_FOLLOW_UP, WRONG]
+        states = [self.answer(1), self.answer(11, "Fewer results were loaded"),
                   self.answer(2, "Second answer")]
         states.append(self.skip_from(3))
         return states, self.get("/report")
@@ -319,7 +335,7 @@ class ReportTests(ApiTestCase):
         states, _ = self.complete()
         active = json.dumps(states[:-1])
         for private in ("INTERNAL", "Internal reason", "PRIVATE-RESUME",
-                        "You defined an index", "Question 9?"):
+                        "You defined an index", "Question 9?", "resolved"):
             self.assertNotIn(private, active)
         self.assertTrue(states[-1]["is_completed"])
 
@@ -335,44 +351,52 @@ class ReportTests(ApiTestCase):
             "follow_ups_skipped": 0,
             "answers_not_analyzed": 0,
         })
-        self.assertEqual(
-            [q["label"] for q in report["questions"]],
-            ["1", "1.1"] + [str(number) for number in range(2, 11)]
-        )
-        self.assertEqual(report["questions"][0]["answer"], VAGUE_ANSWER)
-        self.assertEqual(report["questions"][3]["status"], "skipped")
 
-        summary = report["summary"]
-        self.assertEqual(
-            [n["question_label"] for n in summary["strengths"]], ["1", "1.1", "2"]
-        )
-        self.assertEqual(
-            [g["question_label"] for g in summary["demonstrated_knowledge_gaps"]],
-            ["2"]
-        )
-        self.assertEqual(
-            [g["question_label"] for g in summary["possible_knowledge_gaps"]],
-            ["1"]
-        )
-        self.assertEqual(summary["verified_quotes"], [{
-            "question_label": "1",
-            "quote": QUOTE,
-            "missing_details": [{
-                "category": "method",
-                "text": "The approach you used is not stated.",
-            }],
-        }])
-        self.assertEqual(len(summary["suggested_explanations"]), 3)
+        # Each original question is grouped with its follow-up.
+        groups = report["questions"]
+        self.assertEqual([g["original"]["label"] for g in groups],
+                         [str(number) for number in range(1, 11)])
+        self.assertEqual(groups[0]["original"]["answer"], VAGUE_ANSWER)
+        self.assertEqual(groups[0]["follow_up"]["label"], "1.1")
+        self.assertEqual(groups[0]["follow_up"]["answer"],
+                         "Fewer results were loaded")
+        self.assertIsNone(groups[1]["follow_up"])
+        self.assertEqual(groups[2]["original"]["status"], "skipped")
 
-        self.assertEqual(report["recommendations"], [
-            "Review Indexes: there was a mistake (questions: 2).",
-            "Practice explaining Indexes more fully: something was missing or "
-            "unclear (questions: 1).",
-            "Answer these questions again using the communication feedback: 1.",
-            "Prepare the missing details for the experiences you mentioned "
-            "(questions: 1).",
-            "Practice the questions you skipped: 3, 4, 5, 6, 7, 8, 9, 10.",
+        # The same strength appears in all three answers, but is listed once.
+        self.assertEqual(report["strengths"], [
+            {"question_label": "1", "text": "You defined an index correctly."}
         ])
+        # The missing method was resolved, so it is not a priority any more.
+        self.assertEqual(
+            [(c["kind"], c["status"], c["question_label"])
+             for c in report["priorities"]],
+            [("mistake", "unresolved", "2"),
+             ("unclear", "partially_resolved", "1")]
+        )
+        self.assertEqual(report["more_priorities"], 0)
+        self.assertEqual(report["practice_plan"], [
+            {"kind": "mistake", "question_labels": ["2"], "text":
+             "Review this, then explain it in your own words: Indexes"},
+            {"kind": "skipped", "question_labels":
+             [str(number) for number in range(3, 11)],
+             "text": "Try answering the questions you skipped."},
+        ])
+
+    def test_resolved_concern_keeps_its_history(self):
+        _, report = self.complete()
+        group = report["questions"][0]
+        method = group["original"]["concerns"][1]
+
+        self.assertEqual((method["kind"], method["status"]),
+                         ("missing_detail", "resolved"))
+        self.assertEqual(method["text"], "The approach you used is not stated.")
+        self.assertEqual(method["clarification"], {
+            "question_label": "1.1",
+            "explanation": "INTERNAL-UPDATE",
+            "evidence": "Fewer results",
+        })
+        self.assertEqual(group["follow_up"]["concerns"], [])
 
     def test_report_has_no_resume_or_internal_decision(self):
         _, report = self.complete()
@@ -382,17 +406,18 @@ class ReportTests(ApiTestCase):
     def test_hebrew_report(self):
         _, report = self.complete(language="he")
         self.assertIn("לתרגול בלבד", report["notice"])
-        self.assertIn("כדאי לחזור על הנושא Indexes", report["recommendations"][0])
-        details = report["summary"]["verified_quotes"][0]["missing_details"]
-        self.assertEqual(details[0]["text"], "לא צוין באיזו דרך פעלת.")
+        self.assertIn("ולהסביר אותו שוב: Indexes", report["practice_plan"][0]["text"])
+        method = report["questions"][0]["original"]["concerns"][1]
+        self.assertEqual(method["text"], "לא צוין באיזו דרך פעלת.")
 
     def test_everything_skipped(self):
         self.create()
         self.skip_from(1)
         report = self.get("/report")
         self.assertEqual(report["statistics"]["skipped_questions"], 10)
-        self.assertTrue(all(items == [] for items in report["summary"].values()))
-        self.assertEqual(len(report["recommendations"]), 1)
+        for section in ("strengths", "priorities", "communication"):
+            self.assertEqual(report[section], [])
+        self.assertEqual(len(report["practice_plan"]), 1)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 """Checks on model output that are shared by all agents."""
+import re
 import unicodedata
 
 from pydantic import ValidationError
@@ -9,6 +10,9 @@ ALLOWED_ALPHABETS = {
     "en": ("LATIN", "MICRO SIGN"),
     "he": ("HEBREW", "LATIN", "MICRO SIGN"),
 }
+
+# Words that do not change what a text is about.
+SMALL_WORDS = set("a an the this that these your you את של זה זו הזה הזו שלך".split())
 
 
 def has_unexpected_letters(text: str, language: str) -> bool:
@@ -37,6 +41,24 @@ def describe_validation_error(error: ValidationError) -> str:
 def normalize(text: str) -> str:
     """Ignore differences in letter case and spacing when comparing quotes."""
     return " ".join(text.casefold().split())
+
+
+def is_similar(first: str, second: str) -> bool:
+    """Find texts that use almost exactly the same words.
+
+    One different word usually changes the subject ("fix the search" and "fix the
+    login"), so at least 90% of the words must be shared.
+    """
+    first_words, second_words = (
+        set(re.findall(r"\w+", text.casefold())) - SMALL_WORDS
+        for text in (first, second)
+    )
+
+    if not first_words or not second_words:
+        return normalize(first) == normalize(second)
+
+    shared = len(first_words & second_words)
+    return shared / len(first_words | second_words) >= 0.9
 
 
 def is_supported_quote(quote: str, sources: list[str]) -> bool:

@@ -7,7 +7,7 @@ speech-to-text errors, and the current answer is incomplete.
 import logging
 import sys
 
-from agents.coach_agent import analyze_answer, describe_missing_details
+from agents.coach_agent import analyze_answer
 from models import AnsweredQuestion, CoachContext, Question
 
 # (topic, question, answer) for the previous and the current question.
@@ -71,6 +71,3 @@ if __name__ == "__main__":
     )
 
     print(analysis.model_dump_json(indent=2))
-
-    for line in describe_missing_details(analysis, language):
-        print(line)

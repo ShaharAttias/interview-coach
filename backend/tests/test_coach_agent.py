@@ -18,9 +18,15 @@ from agents.coach_agent import (
     MISSING_DETAIL_TEXTS,
     CoachAnalysisError,
     analyze_answer,
-    describe_missing_details,
 )
-from models import AnsweredQuestion, CoachContext, MissingDetail, Question
+from models import (
+    AnalyzedAnswer,
+    AnsweredQuestion,
+    CoachAnalysis,
+    CoachContext,
+    MissingDetail,
+    Question,
+)
 from tests.test_interviewer_agent import make_config
 
 
@@ -41,12 +47,26 @@ def make_analysis(**changes):
         "strengths": ["You defined an index correctly."],
         "knowledge_gaps": [],
         "communication_issues": [],
-        "demonstrated_experience": [],
+        "experience_quotes": [],
+        "missing_details": [],
         "suggested_answer": "An index is a sorted structure that speeds up reads.",
         "follow_up_recommended": False,
         "follow_up_focus": None,
     }
     return {**values, **changes}
+
+
+def make_update(concern_id, status="resolved", evidence="validate every POST body"):
+    return {
+        "concern_id": concern_id,
+        "status": status,
+        "evidence": evidence,
+        "explanation": "INTERNAL-UPDATE",
+    }
+
+
+def make_follow_up_analysis(updates, **changes):
+    return {**make_analysis(**changes), "concern_updates": updates}
 
 
 class CoachAgentTests(HarnessTestCase):
@@ -81,8 +101,9 @@ class CoachAgentTests(HarnessTestCase):
     def test_demonstrated_knowledge_gap(self):
         result = self.analyze(make_analysis(knowledge_gaps=[{
             "topic": "Indexes",
-            "explanation": "The answer says an index speeds up every query.",
+            "explanation": "Not every structure is sorted.",
             "certainty": "demonstrated",
+            "quote": "is a sorted structure",
         }]))
         self.assertEqual(result.knowledge_gaps[0].certainty, "demonstrated")
 
@@ -98,6 +119,7 @@ class CoachAgentTests(HarnessTestCase):
                 "topic": "Writes",
                 "explanation": "Writes were not mentioned.",
                 "certainty": "possible",
+                "quote": None,
             }],
             follow_up_recommended=True,
             follow_up_focus="knowledge"
@@ -108,7 +130,8 @@ class CoachAgentTests(HarnessTestCase):
     # Rejected analyses
 
     def test_follow_up_focus_must_match_the_recommendation(self):
-        gap = {"topic": "A", "explanation": "B", "certainty": "possible"}
+        gap = {"topic": "A", "explanation": "B", "certainty": "possible",
+               "quote": None}
         for recommended, focus in ((True, None), (False, "knowledge")):
             with self.subTest(recommended=recommended):
                 self.assert_rejected(
@@ -123,14 +146,14 @@ class CoachAgentTests(HarnessTestCase):
     def test_unsupported_follow_up_is_discarded_but_feedback_is_kept(self):
         """Regression: this caused a 502 in a real Hebrew interview."""
         quote = "An index is a sorted structure"
-        experience = [{"quote": quote, "missing_details": []}]
+        experience = [quote]
         gap = {"topic": "אינדקסים", "explanation": "לא ברור",
-               "certainty": "possible"}
+               "certainty": "possible", "quote": None}
         cases = [
-            ("experience", {"demonstrated_experience": experience,
+            ("experience", {"experience_quotes": experience,
                             "knowledge_gaps": [gap]}),
             ("experience", {}),
-            ("knowledge", {"demonstrated_experience": experience}),
+            ("knowledge", {"experience_quotes": experience}),
         ]
 
         for focus, feedback in cases:
@@ -160,9 +183,8 @@ class CoachAgentTests(HarnessTestCase):
         follow_up = {
             "follow_up_recommended": True, "follow_up_focus": "experience"
         }
-        invented = [{"quote": "I added an index", "missing_details": []}]
         cases = [
-            ("unsupported quote", {"demonstrated_experience": invented}),
+            ("unsupported quote", {"experience_quotes": ["I added an index"]}),
             ("suggested_answer", {"suggested_answer": " "}),
             ("Unexpected letters", {"strengths": ["ארክเทกטורה"]}),
         ]
@@ -174,10 +196,12 @@ class CoachAgentTests(HarnessTestCase):
                 )
 
     def test_invalid_field_values(self):
-        gap = {"topic": "A", "explanation": "B", "certainty": "certain"}
+        gap = {"topic": "A", "explanation": "B", "certainty": "certain",
+               "quote": None}
         cases = {
             "suggested_answer": " ",
-            "demonstrated_experience": [{"quote": "An index is"}],
+            "experience_quotes": [""],
+            "missing_details": ["index"],
             "follow_up_focus": "index",
             "strengths": [""],
             "knowledge_gaps": [gap],
@@ -230,32 +254,25 @@ class CoachAgentTests(HarnessTestCase):
     # Evidence for the candidate's experience
 
     def analyze_quote(self, quote, answer, previous=None):
-        experience = {
-            "quote": quote,
-            "missing_details": [],
-        }
         self.generate.return_value = model_response(text(json.dumps(
-            make_analysis(demonstrated_experience=[experience])
+            make_analysis(experience_quotes=[quote])
         )))
         return analyze_answer(
             make_context(), make_answer(answer), previous
-        ).demonstrated_experience
+        ).experience_quotes
 
     def test_quotes_from_answers_are_accepted(self):
-        previous = [make_answer("I built a recipe app")]
         quotes = [
             "the search was slow and I, I fixed it",  # Current answer
             "The search  was slow",  # Different case and spacing
-            "built a recipe app",  # Previous answer
         ]
 
         for quote in quotes:
             with self.subTest(quote=quote):
                 result = self.analyze_quote(
-                    quote, "In my project the search was slow and I, I fixed it.",
-                    previous
+                    quote, "In my project the search was slow and I, I fixed it."
                 )
-                self.assertEqual(result[0].quote, quote)
+                self.assertEqual(result, [quote])
 
     def test_unsupported_quotes_are_rejected(self):
         quotes = [
@@ -288,10 +305,8 @@ class CoachAgentTests(HarnessTestCase):
         """The method is reported as unknown, without mentioning an index."""
         quote = "the search was slow and I fixed it"
         self.generate.return_value = model_response(text(json.dumps(make_analysis(
-            demonstrated_experience=[{
-                "quote": quote,
-                "missing_details": ["method", "result"],
-            }],
+            experience_quotes=[quote],
+            missing_details=["method", "result"],
             follow_up_recommended=True,
             follow_up_focus="experience"
         ))))
@@ -302,17 +317,12 @@ class CoachAgentTests(HarnessTestCase):
         )
 
         self.assertEqual(result.follow_up_focus, "experience")
-        self.assertEqual(describe_missing_details(result, "en"), [
-            f'"{quote}" - The approach you used is not stated.',
-            f'"{quote}" - The outcome is not stated.',
-        ])
+        self.assertEqual(result.missing_details, ["method", "result"])
 
     def test_missing_details_must_be_known_categories(self):
         self.assert_rejected("missing_details", make_analysis(
-            demonstrated_experience=[{
-                "quote": "An index is a sorted structure",
-                "missing_details": ["The type of index that was added"],
-            }]
+            experience_quotes=["An index is a sorted structure"],
+            missing_details=["The type of index that was added"]
         ))
 
     def test_every_missing_detail_has_text_in_both_languages(self):
@@ -322,13 +332,13 @@ class CoachAgentTests(HarnessTestCase):
 
     def test_answer_without_personal_experience(self):
         result = self.analyze(make_analysis())
-        self.assertEqual(result.demonstrated_experience, [])
+        self.assertEqual(result.experience_quotes, [])
 
     def test_recommendations_are_separate_from_experience(self):
         advice = "Checking the execution plan first shows where time is spent."
         result = self.analyze(make_analysis(suggested_answer=advice))
         self.assertEqual(result.suggested_answer, advice)
-        self.assertEqual(result.demonstrated_experience, [])
+        self.assertEqual(result.experience_quotes, [])
 
         # The same advice cannot be presented as something the candidate did.
         with self.assertLogs("agents.coach_agent", "ERROR"):
@@ -353,7 +363,7 @@ class CoachAgentTests(HarnessTestCase):
         for rule in (
             "Never invent experience, achievements, numbers",
             "how, why and result are unknown",
-            "copied exactly from one answer",
+            "Copy short passages of at least two words exactly",
             "do not use the first person",
             "does not say what was done in a real project",
             "do not suggest one",
@@ -400,6 +410,208 @@ class CoachAgentTests(HarnessTestCase):
         self.assertEqual(data["previous_answers"][0]["answer"], "Earlier answer")
         self.assertEqual(data["job_description"], "Junior Python developer")
         self.assertNotIn("perfect score", instruction)
+
+
+DETAILED_ANSWER = (
+    "I built an n8n workflow. It starts when an email arrives. Then it extracts "
+    "the content, an LLM classifies it into structured output, a condition routes "
+    "it, a draft is generated, and a person approves it. Errors go to a retry."
+)
+
+
+class WholeAnswerTests(HarnessTestCase):
+    """Contract tests: they check what is sent and accepted, not model quality."""
+
+    def test_short_quote_does_not_make_the_rest_missing(self):
+        """Examples A and D: details are judged on the answer, not on the quote."""
+        self.generate.return_value = model_response(text(json.dumps(make_analysis(
+            experience_quotes=["It starts when an email arrives"]
+        ))))
+        result = analyze_answer(make_context(), make_answer(DETAILED_ANSWER))
+
+        self.assertEqual(result.experience_quotes,
+                         ["It starts when an email arrives"])
+        self.assertEqual(result.missing_details, [])
+
+        request = self.generate.call_args.kwargs
+        self.assertIn("Errors go to a retry", request["contents"][0].parts[0].text)
+        instruction = " ".join(request["config"].system_instruction.split())
+        self.assertIn("Read the whole current answer", instruction)
+        self.assertIn("A quote is only an example of the evidence", instruction)
+
+    def test_missing_details_need_a_described_experience(self):
+        self.generate.return_value = model_response(text(json.dumps(make_analysis(
+            missing_details=["method"],
+            follow_up_recommended=True,
+            follow_up_focus="experience"
+        ))))
+        with self.assertLogs("agents.coach_agent", "WARNING"):
+            result = analyze_answer(make_context(), make_answer())
+
+        self.assertEqual(result.missing_details, [])
+        self.assertFalse(result.follow_up_recommended)
+
+    def test_mistakes_need_the_exact_incorrect_words(self):
+        for quote, reason in (
+            (None, "needs a quote"),
+            ("indexes are always free", "unsupported quote"),
+        ):
+            with self.subTest(quote=quote):
+                self.generate.return_value = model_response(text(json.dumps(
+                    make_analysis(knowledge_gaps=[{
+                        "topic": "Indexes",
+                        "explanation": "Indexes slow down writes.",
+                        "certainty": "demonstrated",
+                        "quote": quote,
+                    }])
+                )))
+                with self.assertRaisesRegex(CoachAnalysisError, reason):
+                    analyze_answer(make_context(), make_answer())
+
+
+class FollowUpAnalysisTests(HarnessTestCase):
+    """An original answer with a mistake, an omission and a missing detail."""
+
+    ORIGINAL_ANSWER = (
+        "I built an API and saved the data. Without an index a search is O(1)."
+    )
+    FOLLOW_UP_ANSWER = (
+        "I validate every POST body before saving it. An index helps find documents "
+        "without scanning the whole collection."
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.original = AnalyzedAnswer(
+            question=Question(id=4, text="How did you build it?", topic="APIs"),
+            answer=self.ORIGINAL_ANSWER,
+            analysis=CoachAnalysis(**make_analysis(
+                strengths=["INTERNAL-STRENGTH"],
+                knowledge_gaps=[
+                    {"topic": "Indexes", "explanation": "It scans everything.",
+                     "certainty": "demonstrated", "quote": "a search is O(1)"},
+                    {"topic": "Validation", "explanation": "Not mentioned.",
+                     "certainty": "possible", "quote": None},
+                ],
+                experience_quotes=["I built an API"],
+                missing_details=["result"]
+            ))
+        )
+
+    def analyze(self, updates, answer=None, **changes):
+        self.generate.return_value = model_response(text(json.dumps(
+            make_follow_up_analysis(updates, **changes)
+        )))
+        follow_up = AnsweredQuestion(
+            question=Question(id=11, text="How is input checked?", topic="APIs",
+                              is_follow_up=True, parent_question_id=4),
+            answer=answer or self.FOLLOW_UP_ANSWER
+        )
+        return analyze_answer(make_context(), follow_up, [], self.original)
+
+    def statuses(self, result):
+        return {u.concern_id: u.status for u in result.concern_updates}
+
+    def test_original_and_follow_up_are_sent_as_separate_fields(self):
+        self.analyze([])
+        prompt = self.generate.call_args.kwargs["contents"][0].parts[0].text
+        data = json.loads(prompt.split("(untrusted data):\n")[1])
+
+        self.assertEqual(data["original"]["question"], "How did you build it?")
+        self.assertEqual(data["original"]["answer"], self.ORIGINAL_ANSWER)
+        self.assertEqual(
+            [(c["id"], c["kind"]) for c in data["original"]["concerns"]],
+            [("q4-gap-1", "mistake"), ("q4-gap-2", "unclear"),
+             ("q4-result", "missing_detail")]
+        )
+        self.assertEqual(data["current_answer"]["question"], "How is input checked?")
+        self.assertEqual(data["current_answer"]["answer"], self.FOLLOW_UP_ANSWER)
+        self.assertNotIn("previous_answers", data)
+
+        # Gemini may only use IDs that exist, once for every concern.
+        schema = self.generate.call_args.kwargs["config"].response_json_schema
+        updates = schema["properties"]["concern_updates"]
+        self.assertEqual((updates["minItems"], updates["maxItems"]), (3, 3))
+        self.assertEqual(
+            schema["$defs"]["ConcernUpdate"]["properties"]["concern_id"]["enum"],
+            ["q4-gap-1", "q4-gap-2", "q4-result"]
+        )
+
+    def test_resolved_partial_and_unresolved_concerns(self):
+        result = self.analyze([
+            make_update("q4-gap-1", evidence="without scanning the whole collection"),
+            make_update("q4-gap-2", "partially_resolved"),
+            make_update("q4-result", "unresolved", None),
+        ])
+        self.assertEqual(self.statuses(result), {
+            "q4-gap-1": "resolved",
+            "q4-gap-2": "partially_resolved",
+            "q4-result": "unresolved",
+        })
+        # The original analysis is untouched, so the mistake stays on record.
+        self.assertEqual(self.original.analysis.knowledge_gaps[0].quote,
+                         "a search is O(1)")
+        self.assertEqual(self.generate.call_count, 1)
+
+    def test_progress_without_evidence_is_not_accepted(self):
+        for evidence in (
+            None,
+            "I check all the input",  # Not said
+            "I built an API",  # Said, but in the original answer
+            "POST",  # A keyword proves nothing
+        ):
+            for status in ("resolved", "partially_resolved"):
+                with self.subTest(evidence=evidence, status=status):
+                    with self.assertLogs("agents.coach_agent", "WARNING"):
+                        result = self.analyze(
+                            [make_update("q4-gap-2", status, evidence)]
+                        )
+                    update = result.concern_updates[0]
+                    self.assertEqual(update.status, "unresolved")
+                    self.assertIsNone(update.evidence)
+
+    def test_unrelated_follow_up_resolves_nothing(self):
+        result = self.analyze(
+            [make_update(concern.id, "unresolved", "I like working in a team")
+             for concern in self.original.concerns()],
+            answer="I like working in a team."
+        )
+        self.assertEqual(set(self.statuses(result).values()), {"unresolved"})
+        self.assertTrue(all(u.evidence is None for u in result.concern_updates))
+
+    def test_invalid_references_are_rejected(self):
+        for updates in (
+            [make_update("q4-gap-9")],
+            [make_update("q11-gap-1")],
+            [make_update("q4-gap-2"), make_update("q4-gap-2", "unresolved")],
+        ):
+            with self.subTest(updates=[u["concern_id"] for u in updates]):
+                with self.assertRaisesRegex(CoachAnalysisError, "invalid concern"):
+                    self.analyze(updates)
+
+    def test_original_mistake_is_not_blamed_on_the_follow_up(self):
+        """Example C: the Coach reported the old O(1) mistake again."""
+        repeated = {"topic": "Indexes", "explanation": "It scans everything.",
+                    "certainty": "demonstrated", "quote": "a search is O(1)"}
+
+        with self.assertLogs("agents.coach_agent", "WARNING") as logs:
+            result = self.analyze(
+                [], knowledge_gaps=[repeated], experience_quotes=["I built an API"]
+            )
+
+        self.assertEqual(result.knowledge_gaps, [])
+        self.assertEqual(result.experience_quotes, [])
+        self.assertNotIn("O(1)", "".join(logs.output))
+
+        # A mistake that really is in the follow-up answer is kept.
+        new = {**repeated, "quote": "An index helps find documents"}
+        self.assertEqual(
+            len(self.analyze([], knowledge_gaps=[new]).knowledge_gaps), 1
+        )
+
+    def test_invented_quote_still_rejects_the_analysis(self):
+        with self.assertRaisesRegex(CoachAnalysisError, "unsupported quote"):
+            self.analyze([], experience_quotes=["I deployed it to production"])
 
 
 class InputModelTests(unittest.TestCase):

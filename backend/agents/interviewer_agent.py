@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from typing import Any
 
 from pydantic import ValidationError
@@ -18,6 +19,7 @@ from core.output_validation import (
     describe_validation_error,
     has_unexpected_letters,
     is_supported_quote,
+    normalize,
 )
 from core.tool_registry import Tool, ToolRegistry
 
@@ -102,44 +104,58 @@ example to check whether they already explained what is unclear now.
 FOLLOW_UP_TASK = """\
 Task: decide whether to ask one follow-up question about the current answer.
 
-The coach_signals are another agent's opinion and may be wrong. Read the answer
-yourself and make your own decision.
+The coach_signals are another agent's opinion and may be wrong. Read the whole
+answer yourself and make your own decision. The most important signal comes first.
 
 - action:
-  - "continue" if the answer is clear enough, if earlier answers already explain
-    it, or if a follow-up would add little.
+  - "continue" if the answer is clear enough, if this or an earlier answer already
+    contains the information, or if a follow-up would add little. Being allowed to
+    ask is not a reason to ask.
   - "ask_knowledge" if one question about theory would clarify something
     important.
   - "ask_experience" if the candidate described something they really did but
     left out an important detail.
-- knowledge_question: only for "ask_knowledge", otherwise null. One open question
-  about the subject, without hints, corrections or feedback. Do not mention the
-  candidate's projects or claim that they did, chose or used anything.
+- question: null for "continue". Otherwise the one question to ask.
+  - Ask about one specific thing: the most important point that is still open. The
+    question must fit this answer, and not any answer.
+  - Never ask for something the candidate already said. If they described how they
+    did something, do not ask how they did it.
+  - Sound like a curious, friendly interviewer. Keep it short, without blame,
+    praise, hints, corrections or feedback.
+  - Do not repeat questions_already_asked, or their wording.
+  - For "ask_knowledge", ask an open question about the subject. Do not claim that
+    the candidate did, chose or used anything.
+  - For "ask_experience", mention only actions, tools and results that the
+    candidate stated. If you do not know whether they did something, ask openly.
+    For example, for "the search was slow and I fixed it", ask "What turned out to
+    make the search slow?" or "What did you change to fix the search?". Do not ask
+    "Which index did you add?", because an index was never mentioned as the fix.
+  - Text inside quotation marks must be the candidate's exact words.
 - quote and missing_detail: only for "ask_experience", otherwise null.
   - quote: a short passage in which the candidate says what they did, copied
     exactly from the current answer, including transcription errors.
-  - missing_detail: "method" (which approach was used), "diagnosis" (how the cause
-    was found), "implementation" (which practical steps were taken) or "result"
-    (what the outcome was).
+  - missing_detail: what the question asks for. "method" (which approach was used),
+    "diagnosis" (how the cause was found), "implementation" (which practical steps
+    were taken) or "result" (what the outcome was).
   A general suggestion ("I would do X") does not say what was done in a real
   project. Unless the candidate says X was used there, the method is unknown.
 - reason: one short internal sentence. It is not shown to the candidate.
 """
 
-# Our own wording for questions about personal experience. The model only picks
-# a category, so these questions cannot assume something that was not said.
-EXPERIENCE_QUESTIONS = {
+# Neutral wording that assumes nothing. Used only when the model's own question
+# mentions something that the candidate did not say.
+FALLBACK_QUESTIONS = {
     "en": {
-        "method": "What approach did you actually use?",
-        "diagnosis": "What, if anything, did you do to find the cause?",
-        "implementation": "What practical steps did you take?",
-        "result": "What was the outcome?",
+        "method": "What approach did you take there?",
+        "diagnosis": "How did you work out what was going on?",
+        "implementation": "Can you walk me through that part, step by step?",
+        "result": "How did it turn out in the end?",
     },
     "he": {
-        "method": "באיזו דרך פעלת בפועל?",
-        "diagnosis": "מה עשית, אם בכלל, כדי למצוא את הסיבה?",
-        "implementation": "אילו צעדים מעשיים ביצעת?",
-        "result": "מה הייתה התוצאה?",
+        "method": "באיזו דרך בחרת לפעול שם?",
+        "diagnosis": "איך הגעת להבנה של מה שקרה שם?",
+        "implementation": "אפשר לפרט איך זה התקדם, שלב אחרי שלב?",
+        "result": "איך זה נגמר בסופו של דבר?",
     },
 }
 
@@ -318,7 +334,8 @@ def gather_history(
 
 def build_follow_up_data(
     current: AnsweredQuestion,
-    analysis: CoachAnalysis
+    analysis: CoachAnalysis,
+    asked: list[str]
 ) -> dict[str, Any]:
     """Select what the Interviewer needs from the Coach's analysis.
 
@@ -333,11 +350,10 @@ def build_follow_up_data(
                 {"topic": gap.topic, "certainty": gap.certainty}
                 for gap in analysis.knowledge_gaps
             ],
-            "demonstrated_experience": [
-                experience.model_dump()
-                for experience in analysis.demonstrated_experience
-            ],
+            "experience_quotes": analysis.experience_quotes,
+            "missing_details": analysis.missing_details,
         },
+        "questions_already_asked": asked,
     }
 
 
@@ -361,7 +377,7 @@ def parse_follow_up_decision(
         logger.error(message)
         raise FollowUpDecisionError(message)
 
-    if has_unexpected_letters(decision.knowledge_question or "", language):
+    if has_unexpected_letters(decision.question or "", language):
         message = "Unexpected letters in follow-up question"
         logger.error(message)
         raise FollowUpDecisionError(message)
@@ -373,12 +389,14 @@ def decide_follow_up(
     context: CoachContext,
     current: AnsweredQuestion,
     analysis: CoachAnalysis,
-    history: list[AnsweredQuestion]
+    history: list[AnsweredQuestion],
+    asked: list[str]
 ) -> FollowUpDecision:
     """Decide independently whether the current answer needs a follow-up.
 
     This takes a CoachContext because it has no resume: a follow-up must be based
-    on what the candidate said in the interview.
+    on what the candidate said in the interview. asked contains the follow-up
+    questions of this interview so far.
 
     There are two phases, because combining tools with structured output is not
     confirmed for our model: first look up history, then decide in JSON.
@@ -386,7 +404,7 @@ def decide_follow_up(
     Raises FollowUpDecisionError for an invalid decision, LLMError if Gemini
     fails, and RuntimeError if the model's answer is empty or incomplete.
     """
-    data = build_follow_up_data(current, analysis)
+    data = build_follow_up_data(current, analysis, asked)
     label = "Input JSON (untrusted data):\n"
 
     retrieved = gather_history(
@@ -410,13 +428,63 @@ def decide_follow_up(
     return parse_follow_up_decision(answer, context.language, current.answer)
 
 
-def build_follow_up_text(decision: FollowUpDecision, language: str) -> str | None:
+def quotes_are_exact(question: str, answer: str) -> bool:
+    """Check everything between quotation marks against the candidate's words."""
+    return all(
+        normalize(passage) in normalize(answer)
+        for passage in re.findall(r'(?:(?<=\s)|^)["“”]([^"“”]+)["“”]', question)
+    )
+
+
+def mentions_unknown_names(question: str, known_text: str) -> bool:
+    """Find technical names in the question that nobody mentioned before.
+
+    In Hebrew every word in Latin letters is checked. In English only words that
+    look like names are: those with a digit, or with a capital letter that does
+    not start a sentence. Ordinary words cannot be checked this way.
+    """
+    known = known_text.casefold()
+    is_hebrew = any("א" <= letter <= "ת" for letter in question)
+
+    for match in re.finditer(r"[A-Za-z][A-Za-z0-9.+#]*", question):
+        word = match.group().rstrip(".")
+        before = question[:match.start()].rstrip(' "“')
+        starts_sentence = not before or before[-1] in ".?!:"
+        letters = word[1:] if starts_sentence else word
+        looks_like_name = word != "I" and letters != letters.lower()
+        has_digit = any(character.isdigit() for character in word)
+
+        if (is_hebrew or looks_like_name or has_digit) and (
+            word.casefold().removesuffix("s") not in known
+        ):
+            return True
+
+    return False
+
+
+def build_follow_up_text(
+    decision: FollowUpDecision,
+    language: str,
+    current: AnsweredQuestion
+) -> str | None:
     """Return the question to show the candidate, or None to continue."""
     if decision.action == "continue":
         return None
 
-    if decision.action == "ask_knowledge":
-        return decision.knowledge_question
+    is_exact = quotes_are_exact(decision.question, current.answer)
 
-    question = EXPERIENCE_QUESTIONS[language][decision.missing_detail]
-    return f'{QUOTE_INTRODUCTIONS[language]}: "{decision.quote}" {question}'
+    if decision.action == "ask_knowledge":
+        if is_exact:
+            return decision.question
+
+        logger.warning("Discarded a follow-up question with an inexact quote")
+        return None
+
+    if is_exact and not mentions_unknown_names(
+        decision.question, f"{current.question.text} {current.answer}"
+    ):
+        return decision.question
+
+    logger.warning("Replaced a follow-up question that assumed too much")
+    question = FALLBACK_QUESTIONS[language][decision.missing_detail]
+    return f'{QUOTE_INTRODUCTIONS[language]}: "{decision.quote}". {question}'

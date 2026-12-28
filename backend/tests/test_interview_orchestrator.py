@@ -14,14 +14,20 @@ from tests.test_agent_harness import HarnessTestCase, model_response, text, tool
 from services.interview_orchestrator import InterviewOrchestrator
 from services.interview_session import MAX_FOLLOW_UPS, SessionError, SessionStatus
 from agents.interviewer_agent import (
-    EXPERIENCE_QUESTIONS,
+    FALLBACK_QUESTIONS,
     FollowUpDecisionError,
     build_follow_up_text,
     decide_follow_up,
 )
 from core.llm_client import LLMError
 from models import CoachAnalysis, FollowUpDecision, InterviewPlan, MissingDetail
-from tests.test_coach_agent import make_analysis, make_answer, make_context
+from tests.test_coach_agent import (
+    make_analysis,
+    make_answer,
+    make_context,
+    make_follow_up_analysis,
+    make_update,
+)
 from tests.test_interviewer_agent import make_config, make_questions
 
 VAGUE_ANSWER = (
@@ -29,12 +35,20 @@ VAGUE_ANSWER = (
 )
 QUOTE = "the search was slow and I fixed it"
 
+DIFFERENT_QUESTIONS = [
+    "What makes an index useful?",
+    "When would you choose a document database?",
+    "How does caching change consistency?",
+    "Why do teams write integration tests?",
+    "Where should input validation happen?",
+]
+
 
 def make_decision(action="continue", **changes):
     values = {
         "reason": "Internal reason.",
         "action": action,
-        "knowledge_question": None,
+        "question": None,
         "quote": None,
         "missing_detail": None,
     }
@@ -42,7 +56,10 @@ def make_decision(action="continue", **changes):
 
 
 ASK_METHOD = make_decision(
-    "ask_experience", quote=QUOTE, missing_detail="method"
+    "ask_experience",
+    question="What did you change to fix the search?",
+    quote=QUOTE,
+    missing_detail="method"
 )
 
 UNCLEAR = make_analysis(
@@ -50,10 +67,12 @@ UNCLEAR = make_analysis(
         "topic": "Indexes",
         "explanation": "INTERNAL-EXPLANATION",
         "certainty": "possible",
+        "quote": None,
     }],
     communication_issues=["INTERNAL-COMMUNICATION"],
     suggested_answer="INTERNAL-SUGGESTION",
-    demonstrated_experience=[{"quote": QUOTE, "missing_details": ["method"]}],
+    experience_quotes=[QUOTE],
+    missing_details=["method"],
     follow_up_recommended=True,
     follow_up_focus="experience"
 )
@@ -139,9 +158,15 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(set(self.session().analyses), {1, 11})
         self.decide.assert_called_once()
 
-        # The Coach got the parent's answer as context for the follow-up.
-        previous = self.analyze.call_args.args[2]
-        self.assertEqual([item.question.id for item in previous], [1])
+        # The Coach got the original answer and its analysis as context.
+        _, current, previous, original = self.analyze.call_args.args
+        self.assertEqual((current.question.id, previous), (11, []))
+        self.assertEqual(original.question.id, 1)
+        self.assertEqual(original.answer, VAGUE_ANSWER)
+        self.assertEqual(
+            [concern.id for concern in original.concerns()],
+            ["q1-gap-1", "q1-method"]
+        )
 
     def test_interviewer_can_reject_a_follow_up(self):
         self.set_analysis(UNCLEAR)
@@ -165,14 +190,34 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(view.current_question.id, 3)
         self.assertEqual((view.completed_questions, view.follow_ups_asked), (2, 1))
 
+    def test_nearly_identical_follow_up_is_not_asked(self):
+        self.set_analysis(UNCLEAR)
+        self.start()
+        self.submit(1)
+        self.submit(11, "I loaded fewer results.")
+
+        self.set_decision({
+            **ASK_METHOD, "question": "What did you change to fix that search?"
+        })
+        view = self.submit(2)
+
+        self.assertEqual((view.current_question.id, view.follow_ups_asked), (3, 1))
+
+        # One different word can make it a different question.
+        self.set_decision({
+            **ASK_METHOD, "question": "What did you change to fix the login?"
+        })
+        view = self.submit(3)
+        self.assertTrue(view.current_question.is_follow_up)
+
     def test_follow_up_limit_per_interview(self):
         self.set_analysis(UNCLEAR)
         # A different question each time, because repeats are not asked.
         self.decide.side_effect = [
             FollowUpDecision(**make_decision(
-                "ask_knowledge", knowledge_question=f"Why {number}?"
+                "ask_knowledge", question=question
             ))
-            for number in range(MAX_FOLLOW_UPS)
+            for question in DIFFERENT_QUESTIONS
         ]
         view = self.start()
 
@@ -396,7 +441,8 @@ class FollowUpDecisionTests(HarnessTestCase):
             make_context(language=language),
             make_answer(VAGUE_ANSWER, number=3),
             CoachAnalysis(**UNCLEAR),
-            list(history)
+            list(history),
+            ["An earlier follow-up?"]
         )
 
     @staticmethod
@@ -466,10 +512,9 @@ class FollowUpDecisionTests(HarnessTestCase):
             (make_decision("ask_knowledge"), "do not match"),
             (make_decision("ask_experience", quote=QUOTE), "do not match"),
             (make_decision("continue", quote=QUOTE), "do not match"),
-            (make_decision("ask_experience", quote=QUOTE,
-                           missing_detail="index"), "missing_detail"),
+            ({**ASK_METHOD, "missing_detail": "index"}, "missing_detail"),
             (make_decision("ask_knowledge",
-                           knowledge_question="What is ארכיטקטורה?"), "letters"),
+                           question="What is ארכיטקטורה?"), "letters"),
         ]
         for decision, reason in cases:
             with self.subTest(reason=reason):
@@ -482,19 +527,58 @@ class FollowUpDecisionTests(HarnessTestCase):
         with self.assertRaisesRegex(FollowUpDecisionError, "unsupported quote"):
             self.decide(self.reply(make_decision(
                 "ask_experience",
+                question="What steps did you take?",
                 quote="I fixed it by adding an index",
                 missing_detail="implementation"
             )))
 
-    def test_experience_question_does_not_assume_an_index(self):
-        decision = self.decide(self.reply(ASK_METHOD))
-        self.assertEqual(
-            build_follow_up_text(decision, "en"),
-            f'You said: "{QUOTE}" What approach did you actually use?'
+    def show(self, question, language="en", answer=VAGUE_ANSWER, **changes):
+        decision = FollowUpDecision(**{**ASK_METHOD, "question": question, **changes})
+        return build_follow_up_text(
+            decision, language, make_answer(answer, number=3)
         )
 
+    def test_specific_questions_are_shown_as_written(self):
+        for question in (
+            "What did you change to fix the search?",
+            'You said "the search was slow". What made it slow?',
+        ):
+            self.assertEqual(self.show(question), question)
+
+        # Names from the answer or from the question itself are allowed.
+        question = "איך MongoDB השפיע על הביצועים?"
+        self.assertEqual(
+            self.show(question, "he", "עבדתי עם MongoDB בפרויקט"), question
+        )
+
+    def test_a_question_that_assumes_too_much_is_replaced(self):
+        for question, language in (
+            ("How did Redis make the search faster?", "en"),  # Unknown name
+            ('You said "I added an index". Why?', "en"),  # Invented quote
+            ("איך Redis עזר לחיפוש?", "he"),
+        ):
+            with self.subTest(question=question):
+                shown = self.show(question, language)
+                self.assertIn(f'"{QUOTE}"', shown)
+                self.assertIn(FALLBACK_QUESTIONS[language]["method"], shown)
+
+    def test_knowledge_question_with_an_invented_quote_is_not_asked(self):
+        decision = FollowUpDecision(**make_decision(
+            "ask_knowledge", question='You said "indexes are free". Are they?'
+        ))
+        self.assertIsNone(
+            build_follow_up_text(decision, "en", make_answer(VAGUE_ANSWER))
+        )
+
+    def test_interviewer_sees_the_whole_answer_and_earlier_follow_ups(self):
+        self.decide(self.reply(make_decision()))
+        data = self.sent_data()
+        self.assertEqual(data["current_answer"]["answer"], VAGUE_ANSWER)
+        self.assertEqual(data["questions_already_asked"], ["An earlier follow-up?"])
+        self.assertEqual(data["coach_signals"]["missing_details"], ["method"])
+
     def test_templates_cover_every_detail_and_never_mention_an_index(self):
-        for language, questions in EXPERIENCE_QUESTIONS.items():
+        for language, questions in FALLBACK_QUESTIONS.items():
             self.assertEqual(set(questions), set(get_args(MissingDetail)))
             for question in questions.values():
                 self.assertNotRegex(question.lower(), "index|אינדקס")
@@ -508,7 +592,10 @@ class FullFlowTests(HarnessTestCase):
                 {"questions": make_questions()},
                 UNCLEAR,
                 ASK_METHOD,
-                make_analysis(),
+                make_follow_up_analysis([
+                    make_update("q1-gap-1", "unresolved", None),
+                    make_update("q1-method", evidence="I loaded fewer rows"),
+                ]),
             )
         ]
         orchestrator = InterviewOrchestrator()
@@ -516,8 +603,8 @@ class FullFlowTests(HarnessTestCase):
         orchestrator.start(session_id)
 
         view = orchestrator.submit_answer(session_id, 1, VAGUE_ANSWER)
-        self.assertIn("What approach did you actually use?",
-                      view.current_question.text)
+        self.assertEqual(view.current_question.text,
+                         "What did you change to fix the search?")
 
         view = orchestrator.submit_answer(session_id, 11, "I loaded fewer rows.")
         self.assertEqual(view.current_question.id, 2)
@@ -529,9 +616,7 @@ class FullFlowTests(HarnessTestCase):
             model_response(text(json.dumps(reply))) for reply in (
                 {"questions": make_questions()},
                 make_analysis(
-                    demonstrated_experience=[
-                        {"quote": QUOTE, "missing_details": []}
-                    ],
+                    experience_quotes=[QUOTE],
                     follow_up_recommended=True,
                     follow_up_focus="experience"
                 ),

@@ -13,13 +13,14 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 from models import (
+    AnalyzedAnswer,
     AnsweredQuestion,
     CoachAnalysis,
     InterviewConfig,
     InterviewPlan,
     Question,
 )
-from core.output_validation import normalize
+from core.output_validation import is_similar
 
 MAX_FOLLOW_UPS = 5
 
@@ -137,9 +138,9 @@ class InterviewSession:
         )
 
     def was_asked(self, text: str) -> bool:
-        """Check for the same question, ignoring letter case and spacing."""
+        """Check for the same question, or one with almost the same words."""
         return any(
-            normalize(text) == normalize(question.text)
+            is_similar(text, question.text)
             for question in self.plan.questions + self.follow_ups
         )
 
@@ -196,14 +197,25 @@ class InterviewSession:
         ]
 
     def related_answers(self) -> list[AnsweredQuestion]:
-        """Earlier answers on the current topic.
-
-        A follow-up has its parent's topic, so this includes the parent's answer.
-        """
+        """Earlier answers on the current topic."""
         return [
             item for item in self.earlier_answers()
             if item.question.topic == self.current_question.topic
         ]
+
+    def original_answer(self) -> AnalyzedAnswer | None:
+        """What the current follow-up is about. None for an original question."""
+        parent_id = self.current_question.parent_question_id
+
+        if parent_id is None:
+            return None
+
+        answered = self.answers[parent_id]
+        return AnalyzedAnswer(
+            question=answered.question,
+            answer=answered.answer,
+            analysis=self.analyses[parent_id]
+        )
 
     def view(self) -> InterviewView:
         question = self.current_question
