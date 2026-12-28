@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CornerDownRight, LogOut } from "lucide-react";
+import { AnswerInput, MAX_ANSWER_LENGTH } from "../components/AnswerInput";
 import { DeleteDialog } from "../components/DeleteDialog";
 import { Alert, Brand, Button, Content, Spinner, TYPE_LABELS } from "../components/ui";
 import type { Interview, Pending } from "../hooks/useInterview";
-
-const MAX_ANSWER_LENGTH = 20000; // The backend's limit
+import { useSpeechInput } from "../hooks/useSpeechInput";
 
 const PROGRESS_TEXT: Record<Pending, string> = {
   answer: "Preparing what comes next. This can take a few seconds.",
@@ -26,17 +26,32 @@ export function InterviewScreen({ interview }: { interview: Interview }) {
     window.scrollTo({ top: 0 });
   }, [questionId]);
 
-  if (!view || !question || !session) return null;
-
-  const failed = view.recovery_available && !pending;
+  const failed = Boolean(view?.recovery_available) && !pending;
   const working = pending !== null || interview.isProcessing;
   // While the server has the answer, it can no longer be changed.
   const locked = working || failed || disconnected;
+
+  const speech = useSpeechInput({
+    language: view?.language ?? "en",
+    questionId,
+    enabled: !locked && !exiting,
+    // Added after whatever is in the box now, so typed text is never replaced.
+    onText: (text) =>
+      interview.setDraft((current) => {
+        const separator = current === "" || /\s$/.test(current) ? "" : " ";
+        return `${current}${separator}${text}`.slice(0, MAX_ANSWER_LENGTH);
+      }),
+  });
+
+  if (!view || !question || !session) return null;
+
   const number = view.completed_questions + 1;
+  // Submitting while listening could cut off words that are not text yet.
+  const canSubmit = draft.trim() !== "" && !locked && !speech.isActive;
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (draft.trim() && !locked) interview.submitAnswer();
+    if (canSubmit) interview.submitAnswer();
   }
 
   return (
@@ -97,21 +112,13 @@ export function InterviewScreen({ interview }: { interview: Interview }) {
         <form onSubmit={handleSubmit}>
           {/* After a reload a saved answer is only on the server. */}
           {(!locked || draft) && (
-            <>
-              <label htmlFor="answer">Your answer</label>
-              <textarea
-                id="answer"
-                className="spoken"
-                rows={6}
-                lang={view.language}
-                dir={view.language === "he" ? "rtl" : "ltr"}
-                maxLength={MAX_ANSWER_LENGTH}
-                value={draft}
-                readOnly={locked}
-                placeholder={locked ? "" : "Answer as you would out loud"}
-                onChange={(event) => interview.setDraft(event.target.value)}
-              />
-            </>
+            <AnswerInput
+              language={view.language}
+              value={draft}
+              locked={locked}
+              speech={speech}
+              onChange={interview.setDraft}
+            />
           )}
 
           {error && !failed && !disconnected && <Alert title={error} />}
@@ -154,7 +161,6 @@ export function InterviewScreen({ interview }: { interview: Interview }) {
           )}
 
           <div className="answer-actions">
-            {/* Future microphone controls belong here, before the buttons. */}
             <div className="answer-tools" role="status">
               {working && (
                 <>
@@ -173,7 +179,7 @@ export function InterviewScreen({ interview }: { interview: Interview }) {
                 <Button
                   type="submit"
                   variant="primary"
-                  disabled={locked || !draft.trim()}
+                  disabled={!canSubmit}
                 >
                   Submit answer
                 </Button>

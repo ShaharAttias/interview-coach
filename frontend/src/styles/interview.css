@@ -97,22 +97,108 @@
   margin-top: 2.4rem;
 }
 
-.interview-main label {
-  margin-bottom: -0.55rem;
+.answer {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.answer label {
   font-weight: 600;
 }
 
-.interview-main textarea {
-  min-height: 11rem;
-  padding: 1rem 1.15rem;
+/* The text box and the microphone share one frame. */
+.answer-panel {
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-panel);
+}
+
+.answer-panel:has(textarea:focus-visible) {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+
+.answer-panel.is-listening {
+  border-color: var(--green);
+  box-shadow: 0 0 0 1px var(--green);
+}
+
+.answer-panel textarea {
+  min-height: 10rem;
+  padding: 1rem 1.15rem;
+  border: 0;
+  outline: none;
   font-size: 1.15rem;
   line-height: 1.6;
 }
 
-.interview-main textarea[readonly] {
+.answer-panel:has(textarea[readonly]),
+.answer-panel textarea[readonly] {
   background: transparent;
   color: var(--muted);
+}
+
+.interim {
+  max-height: 7rem;
+  overflow-y: auto;
+  padding: 0 1.15rem 0.9rem;
+  color: var(--muted);
+  font-size: 1.15rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.speech {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  min-height: 4rem;
+  padding: 0.6rem 0.7rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.speech > svg {
+  flex: none;
+  margin-left: 0.4rem;
+}
+
+.mic {
+  flex: none;
+  min-width: 10.5rem;
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.is-listening .mic {
+  background: var(--green-soft);
+}
+
+.speech-problem {
+  color: var(--rust);
+}
+
+.listening-dot {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: var(--green);
+  animation: listening 1.6s ease-in-out infinite;
+}
+
+@keyframes listening {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .listening-dot {
+    animation: none;
+  }
 }
 
 .answer-actions {
@@ -138,6 +224,12 @@
   .interview-bar p {
     order: 3;
     width: 100%;
+  }
+
+  .speech {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.6rem;
   }
 
   .answer-actions {
