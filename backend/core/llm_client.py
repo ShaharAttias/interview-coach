@@ -1,26 +1,52 @@
 import logging
-import os
+from threading import BoundedSemaphore
 from typing import Any
 
 import httpx2
-from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
-from core.tool_registry import ToolRegistry
 
-load_dotenv()
+from core.limits import DAY, LimitError, RateLimiter
+from core.settings import settings
+from core.tool_registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 
 MODEL = "gemini-3.5-flash-lite"
 
+SLOT_TIMEOUT = 20  # Seconds to wait while other model calls are running
+
+
+class LLMError(RuntimeError):
+    """A Gemini request failed, after any retries made by the SDK."""
+
+
+class ModelLimitError(LLMError, LimitError):
+    """Our own limit was reached, so Gemini was not called."""
+
+
+model_calls = RateLimiter(settings.model_calls_per_day, DAY)
+model_slots = BoundedSemaphore(settings.concurrent_model_calls)
+
+
+def count_request(request: httpx2.Request) -> None:
+    """Runs before every HTTP request to Gemini, so retries are counted too."""
+    if not model_calls.allow():
+        logger.error("The daily limit of model calls was reached")
+        raise ModelLimitError(
+            "The demo has reached its AI usage limit for today. "
+            "Please try again tomorrow."
+        )
+
+
 # The SDK does not retry unless retry_options is set. With it set, the SDK
 # retries timeouts, failed connections, rate limits (429) and temporary server
 # errors (5xx). Do not add another retry loop on top: the attempts would multiply.
 client = genai.Client(
-    api_key=os.getenv("GEMINI_API_KEY"),
+    api_key=settings.gemini_api_key or None,
     http_options=types.HttpOptions(
         timeout=30000,  # milliseconds, per attempt
+        client_args={"event_hooks": {"request": [count_request]}},
         retry_options=types.HttpRetryOptions(
             attempts=3,  # 1 original request + 2 retries
             initial_delay=1,
@@ -30,16 +56,17 @@ client = genai.Client(
 )
 
 
-class LLMError(RuntimeError):
-    """A Gemini request failed, after any retries made by the SDK."""
-
-
 def _generate(contents, config=None):
     """Call Gemini and turn SDK errors into LLMError.
 
     Only the status code is logged. The full error could repeat parts of the
     request, which may contain a CV.
     """
+    if not model_slots.acquire(timeout=SLOT_TIMEOUT):
+        raise ModelLimitError(
+            "The demo is busy right now. Please try again in a minute."
+        )
+
     try:
         return client.models.generate_content(
             model=MODEL,
@@ -65,6 +92,8 @@ def _generate(contents, config=None):
     except httpx2.TransportError as error:
         logger.error("Gemini connection failed: %s", type(error).__name__)
         raise LLMError("Could not connect to Gemini") from error
+    finally:
+        model_slots.release()
 
 
 def generate_response(prompt: str) -> str:

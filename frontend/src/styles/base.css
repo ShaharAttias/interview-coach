@@ -431,3 +431,23 @@ textarea {
     animation: spin 4s linear infinite !important;
   }
 }
+
+/* The demo access code */
+.access-form {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  width: min(20rem, 100%);
+}
+
+.access-form .field {
+  width: 100%;
+}
+
+.access-form input {
+  text-align: center;
+}
+
+.message-page .field-error {
+  color: var(--mistake);
+}

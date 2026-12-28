@@ -158,6 +158,36 @@ test("a failed creation keeps the form", async () => {
   expect(document.body.textContent).not.toContain("INTERNAL-MESSAGE");
 });
 
+test("text that is too long is not sent", async () => {
+  render(<App />);
+  await fillSetup();
+  await user.click(screen.getByLabelText("Company name"));
+  await user.paste("x".repeat(200));
+  await user.click(await button("Start interview"));
+
+  expect(screen.getByText("Shorten this to 200 characters.")).toBeTruthy();
+  expect(requests).toEqual([]);
+});
+
+test("usage limits are explained", async () => {
+  const limit = {
+    status: 429,
+    body: { code: "limit_reached", message: "LIMIT-MESSAGE", invalid_fields: [] },
+  };
+  replies = [limit];
+  const { unmount } = render(<App />);
+  await fillSetup();
+  await user.click(await button("Start interview"));
+  expect(await screen.findByText("LIMIT-MESSAGE")).toBeTruthy();
+  unmount();
+
+  await openInterview();
+  replies = [limit, { body: saved({ recovery_available: true }) }];
+  await submit();
+  expect(await screen.findByText(/Your answer is saved.*LIMIT-MESSAGE/)).toBeTruthy();
+  expect(await button("Continue without analysis")).toBeTruthy();
+});
+
 // Interview
 
 test("a follow-up does not move the progress bar", async () => {

@@ -3,7 +3,6 @@
 Run with: python -m unittest -v tests.test_api
 """
 import json
-import os
 import unittest
 from threading import Event, Thread
 from unittest.mock import patch
@@ -22,6 +21,7 @@ from api import routes
 from agents.coach_agent import CoachAnalysisError
 from services.interview_orchestrator import InterviewOrchestrator
 from core.llm_client import LLMError
+from core.settings import SettingsError, load_settings
 from models import CoachAnalysis, FollowUpAnalysis, FollowUpDecision, InterviewPlan
 from tests.test_coach_agent import (
     make_analysis,
@@ -242,9 +242,8 @@ class InterviewApiTests(ApiTestCase):
                 response.headers.get("access-control-allow-origin"), allowed
             )
 
-        with patch.dict(os.environ, {"ALLOWED_ORIGINS": "*"}):
-            with self.assertRaises(ValueError):
-                main.get_allowed_origins()
+        with self.assertRaises(SettingsError):
+            load_settings({"ALLOWED_ORIGINS": "*"})
 
 
 class FailureTests(ApiTestCase):

@@ -116,6 +116,11 @@ export interface ErrorBody {
   code:
     | "validation_error"
     | "session_not_found"
+    | "access_required"
+    | "wrong_code"
+    | "origin_not_allowed"
+    | "too_large"
+    | "limit_reached"
     | "invalid_state"
     | "model_unavailable"
     | "model_invalid_response"

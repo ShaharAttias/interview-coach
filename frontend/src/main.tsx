@@ -10,9 +10,12 @@ import "./styles/setup.css";
 import "./styles/interview.css";
 import "./styles/report.css";
 import { App } from "./App";
+import { AccessGate } from "./components/AccessGate";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <AccessGate>
+      <App />
+    </AccessGate>
   </StrictMode>,
 );

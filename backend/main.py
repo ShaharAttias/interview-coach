@@ -1,60 +1,120 @@
-"""REST API for InterviewCoach.
+"""REST API for InterviewCoach. In production it also serves the React build.
 
-This is a local MVP, not a production-ready public service: there are no user
-accounts or rate limits, and sessions are kept in the memory of one process. Run
-a single worker. A restart (or --reload) deletes all sessions.
+Interviews are kept in the memory of one process, so run a single worker. A
+restart (or --reload) deletes all of them.
 
 Start from the backend folder: .venv/bin/uvicorn main:app
-Interactive documentation: http://127.0.0.1:8000/docs
+Interactive documentation (local only): http://127.0.0.1:8000/docs
 """
+import asyncio
 import logging
-import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
+from api import access, routes
 from api.errors import add_error_handlers, error_response
-from api.routes import router
+from core.settings import Settings, settings
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+CLEANUP_SECONDS = 60
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; font-src 'self' data:; img-src 'self' data:; "
+        "object-src 'none'; base-uri 'none'; form-action 'self'; "
+        "frame-ancestors 'none'"
+    ),
+    "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
+    "Referrer-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+}
 
 
-def get_allowed_origins() -> list[str]:
-    """Read a comma-separated list from the ALLOWED_ORIGINS variable."""
-    value = os.getenv("ALLOWED_ORIGINS") or DEFAULT_ORIGINS
-    origins = [origin.strip().rstrip("/") for origin in value.split(",")]
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Delete expired interviews in the background, even without any requests."""
+    async def clean_up():
+        while True:
+            await asyncio.sleep(CLEANUP_SECONDS)
+            routes.orchestrator.delete_expired()
 
-    if "*" in origins:
-        raise ValueError("ALLOWED_ORIGINS must list specific origins, not *")
-
-    return [origin for origin in origins if origin]
-
-
-app = FastAPI(
-    title="InterviewCoach API",
-    description="Local MVP. Not a production-ready public service."
-)
+    task = asyncio.create_task(clean_up())
+    yield
+    task.cancel()
 
 
-@app.middleware("http")
-async def hide_unexpected_errors(request: Request, call_next):
-    """Log only the type: a traceback could contain a resume or an answer."""
-    try:
-        return await call_next(request)
-    except Exception as error:
-        logger.error("Unexpected error: %s", type(error).__name__)
-        return error_response(500, "internal_error", "Something went wrong")
+def check_size(request: Request, max_bytes: int):
+    """Refuse a large body before reading it."""
+    if "transfer-encoding" in request.headers:
+        return error_response(411, "http_error", "Content-Length is required")
+
+    # The server guarantees that this is a number and that the body matches it.
+    if int(request.headers.get("content-length", 0)) > max_bytes:
+        return error_response(413, "too_large", "That is too much text")
 
 
-# Added last, so it is the outermost layer and also covers error responses.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=get_allowed_origins(),
-    allow_methods=["GET", "POST", "DELETE"],
-    allow_headers=["Content-Type"]
-)
+def create_app(settings: Settings) -> FastAPI:
+    app = FastAPI(
+        title="InterviewCoach API",
+        lifespan=lifespan,
+        openapi_url=None if settings.production else "/openapi.json",
+    )
+    app.state.gate = access.DemoGate(settings) if settings.production else None
 
-add_error_handlers(app)
-app.include_router(router)
+    @app.middleware("http")
+    async def guard_api(request: Request, call_next):
+        """Every /api/ URL passes here, so a new endpoint is protected as well."""
+        error = check_size(request, settings.max_request_bytes)
+        request.state.visitor = access.LOCAL_VISITOR
+
+        if not error and app.state.gate and request.scope["path"].startswith("/api/"):
+            error = app.state.gate.check(request)
+
+        return error or await call_next(request)
+
+    @app.middleware("http")
+    async def finish_response(request: Request, call_next):
+        try:
+            response = await call_next(request)
+        except Exception as error:
+            # Only the type: a traceback could contain a resume or an answer.
+            logger.error("Unexpected error: %s", type(error).__name__)
+            response = error_response(500, "internal_error", "Something went wrong")
+
+        if settings.production:
+            response.headers.update(SECURITY_HEADERS)
+            # Vite gives every asset a new name when its content changes.
+            is_asset = request.scope["path"].startswith("/assets/")
+            response.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable"
+                if is_asset and response.status_code == 200 else "no-store"
+            )
+        return response
+
+    if not settings.production:
+        # Added last, so it also covers error responses. In production the
+        # frontend has the same origin, so no other site needs access.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.allowed_origins,
+            allow_methods=["GET", "POST", "DELETE"],
+            allow_headers=["Content-Type"]
+        )
+
+    add_error_handlers(app)
+    app.include_router(access.router)
+    app.include_router(routes.router)
+
+    if settings.frontend_dir:
+        # Comes last, and serves only files that exist. The frontend has one page,
+        # so an unknown URL is a JSON 404 and never the HTML page.
+        app.mount("/", StaticFiles(directory=settings.frontend_dir, html=True))
+
+    return app
+
+
+app = create_app(settings)

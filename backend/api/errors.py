@@ -8,7 +8,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
-from core.llm_client import LLMError
+from core.limits import LimitError
+from core.llm_client import LLMError, ModelLimitError
 from services.interview_session import SessionError, SessionNotFoundError
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,11 @@ class ErrorResponse(BaseModel):
     code: Literal[
         "validation_error",  # 422: fix the input
         "session_not_found",  # 404
+        "access_required",  # 401: enter the demo access code
+        "wrong_code",  # 403
+        "origin_not_allowed",  # 403
+        "too_large",  # 413
+        "limit_reached",  # 429: the message says when to try again
         "invalid_state",  # 409: reload the session and continue from there
         "model_unavailable",  # 503: Gemini failed
         "model_invalid_response",  # 502: Gemini answered, but not usably
@@ -71,6 +77,10 @@ async def handle_llm_error(request: Request, error: LLMError):
     )
 
 
+async def handle_limit(request: Request, error: LimitError):
+    return error_response(429, "limit_reached", str(error))
+
+
 # The agents raise RuntimeError when a model reply is empty, cut off or invalid.
 async def handle_invalid_reply(request: Request, error: RuntimeError):
     logger.error("Model step failed: %s", type(error).__name__)
@@ -89,6 +99,8 @@ def add_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, handle_validation_error)
     app.add_exception_handler(SessionNotFoundError, handle_not_found)
     app.add_exception_handler(SessionError, handle_session_error)
+    app.add_exception_handler(LimitError, handle_limit)
+    app.add_exception_handler(ModelLimitError, handle_limit)
     app.add_exception_handler(LLMError, handle_llm_error)
     app.add_exception_handler(RuntimeError, handle_invalid_reply)
     app.add_exception_handler(HTTPException, handle_http_error)

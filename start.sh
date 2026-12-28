@@ -16,9 +16,6 @@
 # Works with the Bash 3.2 that comes with macOS.
 
 set -u
-# Job control gives each service its own process group. Ctrl+C then reaches only
-# this script, and we can stop a service together with its child processes.
-set -m
 
 BACKEND_PORT=8000
 FRONTEND_PORT=5173 # The backend accepts requests from this port only.
@@ -86,6 +83,11 @@ add_prefix() { # label; reads log lines from standard input
 }
 
 start_services() {
+  # Job control gives each service its own process group, so we can stop it
+  # together with its child processes. It is on only while starting them: with job
+  # control, Ctrl+C would reach the current "sleep" and not this script.
+  set -m
+
   (
     cd "$ROOT/backend" &&
       PYTHONUNBUFFERED=1 exec .venv/bin/python -m uvicorn main:app \
@@ -98,6 +100,7 @@ start_services() {
   ) </dev/null > >(add_prefix "${BLUE}[frontend]${RESET} ") 2>&1 &
   FRONTEND_PID=$!
 
+  set +m
   disown -a # Bash would print its own message when a service stops.
 }
 

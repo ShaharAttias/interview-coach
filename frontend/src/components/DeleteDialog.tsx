@@ -48,8 +48,8 @@ export function DeleteDialog({
       {failed && (
         <Alert title="The interview couldn't be deleted">
           <p>
-            It may still be in the server's memory. Try again, or leave now and
-            restart the server to clear it.
+            It may still be in the server's memory. Try again, or leave now: unused
+            interviews are deleted automatically.
           </p>
         </Alert>
       )}

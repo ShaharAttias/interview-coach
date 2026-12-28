@@ -1,0 +1,21 @@
+# Everything is left out, except what the image needs.
+*
+!backend/
+!frontend/
+
+# Secrets
+**/.env
+**/.env.*
+
+# Installed packages, caches and local builds
+**/.venv
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/dist
+**/.DS_Store
+
+# Not used at runtime
+backend/tests
+backend/smoke_tests
+frontend/src/test

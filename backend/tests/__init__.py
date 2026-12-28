@@ -7,3 +7,4 @@ import os
 # This runs before any test module is imported, so the real key is never used:
 # load_dotenv() does not replace variables that already exist.
 os.environ["GEMINI_API_KEY"] = "fake-key-for-tests"
+os.environ["APP_ENV"] = "local"

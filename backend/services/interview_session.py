@@ -38,7 +38,7 @@ class SessionError(Exception):
 
 
 class SessionNotFoundError(SessionError):
-    """The session does not exist or was deleted."""
+    """The session does not exist, was deleted or has expired."""
 
 
 class InterviewView(BaseModel):
@@ -71,6 +71,8 @@ class InterviewView(BaseModel):
 @dataclass(repr=False)  # Printing a session must not reveal the resume.
 class InterviewSession:
     config: InterviewConfig
+    owner: str = "local"  # The visitor who created it
+    last_used: float = 0.0  # By the orchestrator's clock
     id: str = field(default_factory=lambda: uuid4().hex)
     status: SessionStatus = SessionStatus.CREATED
     plan: InterviewPlan | None = None

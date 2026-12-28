@@ -12,13 +12,16 @@ Known limitations:
 - Repeated follow-ups: questions with almost the same words are blocked in Python,
   but the same question in completely different words is not.
 - If the Coach recommends no follow-up, the Interviewer is not asked.
-- Sessions are lost on restart, and stay in memory until then.
+- Sessions are lost on restart, and expire when they are not used.
 """
 import logging
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from threading import Lock
 
 from agents.coach_agent import analyze_answer
+from core.limits import LimitError
 from services.feedback_report import FeedbackReport, build_report
 from services.interview_session import (
     InterviewSession,
@@ -45,14 +48,48 @@ class InterviewOrchestrator:
     already saved by then, so call resume() instead of submitting it again.
     """
 
-    def __init__(self):
+    def __init__(
+        self,
+        max_sessions: int = 50,
+        ttl_seconds: float = 7200,
+        clock: Callable[[], float] = time.monotonic
+    ):
         self._sessions: dict[str, InterviewSession] = {}
+        self._max_sessions = max_sessions
+        self._ttl_seconds = ttl_seconds
+        self._clock = clock
+        self._create_lock = Lock()
 
-    def create_session(self, config: InterviewConfig) -> str:
+    def create_session(self, config: InterviewConfig, owner: str = "local") -> str:
+        self.delete_expired()
+
         # A copy, so later changes to config cannot affect this session.
-        session = InterviewSession(config=config.model_copy())
-        self._sessions[session.id] = session
+        session = InterviewSession(
+            config=config.model_copy(), owner=owner, last_used=self._clock()
+        )
+        with self._create_lock:
+            if len(self._sessions) >= self._max_sessions:
+                raise LimitError(
+                    "Too many interviews are open right now. Please try again later."
+                )
+            self._sessions[session.id] = session
         return session.id
+
+    def require_owner(self, session_id: str, owner: str) -> None:
+        if self._get(session_id).owner != owner:
+            raise SessionNotFoundError("Unknown session")
+
+    def delete_expired(self) -> None:
+        """Forget interviews that nobody has used for a while."""
+        for session_id, session in list(self._sessions.items()):
+            if self._is_expired(session):
+                self._sessions.pop(session_id, None)
+                logger.info("Session %s expired", session_id)
+
+    def _is_expired(self, session: InterviewSession) -> bool:
+        idle = self._clock() - session.last_used
+        # While an answer is being processed, the session is in use.
+        return idle > self._ttl_seconds and not session.lock.locked()
 
     def start(self, session_id: str) -> InterviewView:
         """Generate the plan and show the first question. Safe to retry."""
@@ -169,9 +206,10 @@ class InterviewOrchestrator:
     def _get(self, session_id: str) -> InterviewSession:
         session = self._sessions.get(session_id)
 
-        if session is None:
+        if session is None or self._is_expired(session):
             raise SessionNotFoundError("Unknown session")
 
+        session.last_used = self._clock()
         return session
 
     @contextmanager

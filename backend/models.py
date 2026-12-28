@@ -34,10 +34,11 @@ class Question(BaseModel):
 class InterviewConfig(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    company_name: str = Field(min_length=1)
-    company_description: str = Field(min_length=1)
-    job_description: str = Field(min_length=1)
-    resume: str = Field(min_length=1)
+    # The setup form has the same limits.
+    company_name: str = Field(min_length=1, max_length=200)
+    company_description: str = Field(min_length=1, max_length=3000)
+    job_description: str = Field(min_length=1, max_length=15000)
+    resume: str = Field(min_length=1, max_length=20000)
 
     language: Literal["he", "en"]
     interview_type: Literal["technical", "behavioral", "mixed"]

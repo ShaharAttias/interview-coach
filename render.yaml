@@ -1,0 +1,28 @@
+# Render Blueprint: one free web service that runs the Dockerfile.
+# https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: interview-coach
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free # Always one instance. No disk and no database.
+    region: frankfurt
+    branch: main
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      # Render asks for these two values in the dashboard. Never add them here.
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DEMO_ACCESS_CODE # At least 12 characters
+        sync: false
+      # Limits for the demo. They reset when the server restarts.
+      - key: MODEL_CALLS_PER_DAY
+        value: "500"
+      - key: INTERVIEWS_PER_DAY
+        value: "30"
+      - key: INTERVIEWS_PER_HOUR # Per visitor
+        value: "5"
+      - key: SESSION_TTL_MINUTES
+        value: "120"

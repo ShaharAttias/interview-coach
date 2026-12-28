@@ -27,6 +27,10 @@ function readSaved(): SavedSession | null {
   }
 }
 
+/** The server's own explanation, for example that today's limit was reached. */
+const limitMessage = (error: unknown) =>
+  error instanceof ApiError && error.code === "limit_reached" ? error.message : null;
+
 const isMissing = (error: unknown) =>
   error instanceof ApiError && error.code === "session_not_found";
 
@@ -132,7 +136,7 @@ export function useInterview() {
       setPhase("setup");
       if (failure instanceof ConnectionError) {
         setError(
-          "The server can't be reached. Check that the backend is running, then start again.",
+          "The server can't be reached. Wait a moment, then start again.",
         );
       } else if (
         failure instanceof ApiError &&
@@ -142,7 +146,8 @@ export function useInterview() {
         setError("Some details need another look.");
       } else {
         setError(
-          "The interview questions couldn't be prepared. Your details are still here, so you can start again.",
+          limitMessage(failure) ??
+            "The interview questions couldn't be prepared. Your details are still here, so you can start again.",
         );
       }
     } finally {
@@ -180,10 +185,13 @@ export function useInterview() {
         next.current_question?.id === question
       ) {
         setError(
-          action === "answer"
-            ? "Your answer wasn't received. It's still here, so you can submit it again."
-            : "That didn't go through. Try again.",
+          limitMessage(failure) ??
+            (action === "answer"
+              ? "Your answer wasn't received. It's still here, so you can submit it again."
+              : "That didn't go through. Try again."),
         );
+      } else if (next?.recovery_available && limitMessage(failure)) {
+        setError(`Your answer is saved, but not reviewed. ${limitMessage(failure)}`);
       } else if (next?.recovery_available && action === "resume") {
         setError("The review failed again. You can retry or continue without it.");
       }

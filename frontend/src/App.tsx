@@ -12,8 +12,8 @@ export function App() {
     return (
       <MessagePage title="This interview is no longer available">
         <p>
-          It was deleted, or the server restarted. Interviews are kept only in the
-          server's memory, so it can't be recovered.
+          It was deleted, it expired, or the server restarted. Interviews are kept
+          only in the server's memory, so it can't be recovered.
         </p>
         <Button variant="primary" onClick={interview.leave}>
           Set up a new interview
@@ -27,7 +27,7 @@ export function App() {
 
     return (
       <MessagePage title="The server can't be reached">
-        <p>Your interview may still be there. Check that the backend is running.</p>
+        <p>Your interview may still be there. Wait a moment, then reconnect.</p>
         <Button variant="primary" onClick={interview.reconnect}>
           Reconnect
         </Button>

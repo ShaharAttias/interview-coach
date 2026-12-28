@@ -15,6 +15,14 @@ const REQUIRED: Record<TextField, string> = {
   resume: "Paste your resume, or a short summary of your experience.",
 };
 
+/** The backend has the same limits. */
+const MAX_LENGTH: Record<TextField, number> = {
+  company_name: 200,
+  company_description: 3000,
+  job_description: 15000,
+  resume: 20000,
+};
+
 const TEXT_FIELDS = Object.keys(REQUIRED) as TextField[];
 
 const LANGUAGES: Record<Language, string> = { en: "English", he: "Hebrew" };
@@ -38,21 +46,24 @@ interface Props {
 
 export function SetupScreen({ error, invalidFields, hidden, onStart }: Props) {
   const [config, setConfig] = useState(EMPTY);
-  const [missing, setMissing] = useState<string[]>([]);
+  const [invalidNames, setInvalidNames] = useState<string[]>([]);
 
-  useEffect(() => setMissing(invalidFields), [invalidFields]);
+  useEffect(() => setInvalidNames(invalidFields), [invalidFields]);
 
   function update(changes: Partial<InterviewConfig>) {
     setConfig((current) => ({ ...current, ...changes }));
-    setMissing((current) => current.filter((name) => !(name in changes)));
+    setInvalidNames((current) => current.filter((name) => !(name in changes)));
   }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    const empty = TEXT_FIELDS.filter((name) => !config[name].trim());
-    setMissing(empty);
+    const invalid = TEXT_FIELDS.filter((name) => {
+      const { length } = config[name].trim();
+      return length === 0 || length > MAX_LENGTH[name];
+    });
+    setInvalidNames(invalid);
 
-    if (empty.length > 0) document.getElementById(empty[0])?.focus();
+    if (invalid.length > 0) document.getElementById(invalid[0])?.focus();
     else onStart(config);
   }
 
@@ -62,7 +73,7 @@ export function SetupScreen({ error, invalidFields, hidden, onStart }: Props) {
     placeholder: string,
     rows: number,
   ) {
-    const invalid = missing.includes(name);
+    const invalid = invalidNames.includes(name);
     const shared = {
       id: name,
       value: config[name],
@@ -89,7 +100,9 @@ export function SetupScreen({ error, invalidFields, hidden, onStart }: Props) {
         )}
         {invalid && (
           <p id={`${name}-error`} className="field-error">
-            {REQUIRED[name]}
+            {config[name].trim()
+              ? `Shorten this to ${MAX_LENGTH[name].toLocaleString("en")} characters.`
+              : REQUIRED[name]}
           </p>
         )}
       </div>
@@ -177,11 +190,11 @@ export function SetupScreen({ error, invalidFields, hidden, onStart }: Props) {
           {error && <Alert title={error} />}
 
           <p className="privacy">
-            <strong>Use fictional or redacted details.</strong> This is a local test
-            version. What you enter and answer is sent to Google Gemini for
-            processing. Your resume is used only to personalize the questions.
-            Nothing is saved to a database: the interview stays in the server's
-            memory until you delete it or the server stops.
+            <strong>Use fictional or redacted details.</strong> This is a demo. What
+            you enter and answer is sent to Google Gemini for processing. Your resume
+            is used only to personalize the questions. Nothing is saved to a database:
+            the interview stays in the server's memory until you delete it, it
+            expires, or the server restarts.
           </p>
 
           <Button type="submit" variant="primary" className="setup-start">
