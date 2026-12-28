@@ -4,8 +4,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.access import Visitor
 from api.errors import document_errors
+from api.visitors import Visitor
 from core.settings import settings
 from models import InterviewConfig
 from services.feedback_report import FeedbackReport

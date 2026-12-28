@@ -1,4 +1,4 @@
-"""Tests for the public demo: access, isolation, limits, expiry and static files.
+"""Tests for the public demo: visitors, isolation, limits, expiry and static files.
 
 Run with: python -m unittest -v tests.test_deployment
 """
@@ -13,7 +13,7 @@ from google import genai
 from google.genai import types
 
 import main
-from api import access, routes
+from api import routes, visitors
 from core import llm_client
 from core.limits import LimitError, RateLimiter
 from core.settings import SettingsError, load_settings
@@ -23,11 +23,9 @@ from services.interview_session import SessionNotFoundError
 from tests.test_interviewer_agent import make_config, make_questions
 
 ORIGIN = "https://demo.example"
-CODE = "a-fake-access-code"
 PRODUCTION = {
     "APP_ENV": "production",
     "GEMINI_API_KEY": "fake-gemini-key",
-    "DEMO_ACCESS_CODE": CODE,
     "RENDER_EXTERNAL_URL": ORIGIN,
 }
 
@@ -50,8 +48,6 @@ class SettingsTests(unittest.TestCase):
 
         for changes in (
             {"GEMINI_API_KEY": ""},
-            {"DEMO_ACCESS_CODE": ""},
-            {"DEMO_ACCESS_CODE": "short"},
             {"RENDER_EXTERNAL_URL": ""},
             {"ALLOWED_ORIGINS": "http://demo.example"},
             {"ALLOWED_ORIGINS": "*"},
@@ -85,13 +81,9 @@ class DemoTestCase(unittest.TestCase):
     def make_app(self, **env):
         return main.create_app(load_settings({**PRODUCTION, **env}))
 
-    def visitor(self, app, code=CODE):
-        """A separate browser. With a code, it has already entered the demo."""
-        client = TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
-        if code:
-            response = client.post("/api/access", json={"code": code})
-            self.assertEqual(response.status_code, 200, response.text)
-        return client
+    def visitor(self, app):
+        """A separate browser, without any cookies yet."""
+        return TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
 
     def create(self, client):
         return client.post("/api/interviews", json=make_config().model_dump())
@@ -102,7 +94,7 @@ class DemoTestCase(unittest.TestCase):
         )
 
 
-class AccessTests(DemoTestCase):
+class VisitorTests(DemoTestCase):
     def interview_requests(self, session_id):
         base = f"/api/interviews/{session_id}"
         return [
@@ -115,20 +107,35 @@ class AccessTests(DemoTestCase):
             ("DELETE", base, None),
         ]
 
-    def test_every_interview_endpoint_needs_access(self):
-        app = self.make_app()
-        session_id = self.create(self.visitor(app)).json()["session_id"]
-        stranger = self.visitor(app, code=None)
-
-        self.assert_error(self.create(stranger), 401, "access_required")
+    def assert_no_access(self, client, session_id):
         for method, url, body in self.interview_requests(session_id):
             with self.subTest(method=method, url=url):
                 self.assert_error(
-                    stranger.request(method, url, json=body), 401, "access_required"
+                    client.request(method, url, json=body), 404, "session_not_found"
                 )
 
-        stranger.cookies.set(access.COOKIE, "invented")
-        self.assert_error(self.create(stranger), 401, "access_required")
+    def test_anyone_can_start_and_use_an_interview(self):
+        client = self.visitor(self.make_app())
+        created = self.create(client)
+        self.assertEqual(created.status_code, 201)
+
+        cookie = created.headers["set-cookie"]
+        for part in ("HttpOnly", "Secure", "SameSite=strict", "Path=/api"):
+            self.assertIn(part, cookie)
+
+        url = f"/api/interviews/{created.json()['session_id']}"
+        state = client.post(f"{url}/skip", json={"question_id": 1})
+        self.assertEqual(state.json()["current_question"]["id"], 2)
+        self.assertEqual(client.delete(url).status_code, 204)
+
+    def test_every_interview_endpoint_needs_the_cookie(self):
+        app = self.make_app()
+        session_id = self.create(self.visitor(app)).json()["session_id"]
+
+        stranger = self.visitor(app)
+        self.assert_no_access(stranger, session_id)
+        stranger.cookies.set(visitors.COOKIE, "invented")
+        self.assert_no_access(stranger, session_id)
 
     def test_the_list_above_is_complete(self):
         tested = {
@@ -145,50 +152,34 @@ class AccessTests(DemoTestCase):
         app = self.make_app()
         owner, other = self.visitor(app), self.visitor(app)
         session_id = self.create(owner).json()["session_id"]
-
-        for method, url, body in self.interview_requests(session_id):
-            with self.subTest(method=method, url=url):
-                self.assert_error(
-                    other.request(method, url, json=body), 404, "session_not_found"
-                )
+        self.create(other)
+        self.assertNotEqual(
+            owner.cookies[visitors.COOKIE], other.cookies[visitors.COOKIE]
+        )
+        self.assert_no_access(other, session_id)
 
         state = owner.get(f"/api/interviews/{session_id}").json()
         self.assertEqual(state["current_question"]["id"], 1)
 
-    def test_code_and_cookie(self):
-        client = self.visitor(self.make_app(), code=None)
-        self.assertEqual(client.get("/api/access").json(), {"granted": False})
+    def test_a_visitor_keeps_the_cookie_for_the_next_interview(self):
+        client = self.visitor(self.make_app())
+        first = self.create(client).json()["session_id"]
+        token = client.cookies[visitors.COOKIE]
+        self.create(client)
+        self.assertEqual(client.cookies[visitors.COOKIE], token)
+        self.assertEqual(client.get(f"/api/interviews/{first}").status_code, 200)
 
-        wrong = client.post("/api/access", json={"code": "wrong"})
-        self.assert_error(wrong, 403, "wrong_code")
-        self.assertNotIn("set-cookie", wrong.headers)
-
-        right = client.post("/api/access", json={"code": f" {CODE} "})
-        cookie = right.headers["set-cookie"]
-        for part in ("HttpOnly", "Secure", "SameSite=strict", "Path=/api"):
-            self.assertIn(part, cookie)
-        self.assertNotIn(CODE, cookie)
-        self.assertEqual(client.get("/api/access").json(), {"granted": True})
-
-    def test_wrong_codes_are_limited(self):
-        client = self.visitor(self.make_app(), code=None)
-        for _ in range(access.WRONG_CODES_PER_MINUTE):
-            response = client.post("/api/access", json={"code": "wrong"})
-            self.assert_error(response, 403, "wrong_code")
-        response = client.post("/api/access", json={"code": "wrong"})
-        self.assert_error(response, 429, "limit_reached")
-
-    def test_access_ends(self):
+    def test_a_cookie_ends(self):
         clock = Clock()
-        gate = access.DemoGate(load_settings(PRODUCTION), clock)
-        token = gate.enter(CODE)
-        request = type("Request", (), {"cookies": {access.COOKIE: token}})
-        self.assertIsNotNone(gate.find_visitor(request))
-        clock.now += access.VISIT_SECONDS
-        self.assertIsNone(gate.find_visitor(request))
+        guard = visitors.VisitorGuard(load_settings(PRODUCTION), clock)
+        guard._remember("token", "visitor")
+        self.assertEqual(guard.find_visitor("token"), "visitor")
+        clock.now += visitors.VISIT_SECONDS
+        self.assertIsNone(guard.find_visitor("token"))
 
     def test_other_origins_are_refused(self):
         client = self.visitor(self.make_app())
+        self.create(client)
         for headers in ({"Origin": "https://evil.example"}, {"Origin": "null"}):
             response = client.post(
                 "/api/interviews", json=make_config().model_dump(), headers=headers
@@ -197,19 +188,22 @@ class AccessTests(DemoTestCase):
 
         del client.headers["Origin"]
         self.assert_error(self.create(client), 403, "origin_not_allowed")
-        self.assertEqual(self.orchestrator._sessions, {})
+        self.assertEqual(len(self.orchestrator._sessions), 1)
 
-    def test_local_development_has_no_gate(self):
+    def test_local_development_needs_no_cookie(self):
         client = TestClient(main.create_app(load_settings({})))
-        self.assertEqual(client.get("/api/access").json(), {"granted": True})
-        self.assertEqual(self.create(client).status_code, 201)
+        created = self.create(client)
+        self.assertEqual(created.status_code, 201)
+        self.assertNotIn("set-cookie", created.headers)
 
 
 class LimitTests(DemoTestCase):
     def test_requests_per_minute(self):
         app = self.make_app(REQUESTS_PER_MINUTE="3")
         client, other = self.visitor(app), self.visitor(app)
-        for _ in range(3):
+        self.create(client)
+        self.create(other)
+        for _ in range(2):
             self.assertEqual(client.get("/api/interviews/x").status_code, 404)
         self.assert_error(client.get("/api/interviews/x"), 429, "limit_reached")
         self.assertEqual(other.get("/api/interviews/x").status_code, 404)
@@ -364,7 +358,7 @@ class FrontendTests(DemoTestCase):
         (root / "assets").mkdir()
         (root / "index.html").write_text("<title>InterviewCoach</title>")
         (root / "assets" / "app.js").write_text("run()")
-        self.client = self.visitor(self.make_app(FRONTEND_DIR=str(root)), code=None)
+        self.client = self.visitor(self.make_app(FRONTEND_DIR=str(root)))
 
     def test_page_and_assets_are_public(self):
         page = self.client.get("/")
@@ -382,7 +376,9 @@ class FrontendTests(DemoTestCase):
                     "/../main.py", "/%2e%2e/main.py"):
             self.assert_error(self.client.get(url), 404, "http_error")
 
-        self.client.post("/api/access", json={"code": CODE})
+        # Unknown API addresses, without and with a cookie
+        self.assert_error(self.client.get("/api/nope"), 404, "session_not_found")
+        self.create(self.client)
         self.assert_error(self.client.get("/api/nope"), 404, "http_error")
 
 

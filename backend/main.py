@@ -14,7 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from api import access, routes
+from api import routes, visitors
 from api.errors import add_error_handlers, error_response
 from core.settings import Settings, settings
 
@@ -63,18 +63,20 @@ def create_app(settings: Settings) -> FastAPI:
         lifespan=lifespan,
         openapi_url=None if settings.production else "/openapi.json",
     )
-    app.state.gate = access.DemoGate(settings) if settings.production else None
+    guard = visitors.VisitorGuard(settings) if settings.production else None
 
     @app.middleware("http")
     async def guard_api(request: Request, call_next):
         """Every /api/ URL passes here, so a new endpoint is protected as well."""
         error = check_size(request, settings.max_request_bytes)
-        request.state.visitor = access.LOCAL_VISITOR
+        request.state.visitor = visitors.LOCAL_VISITOR
 
-        if not error and app.state.gate and request.scope["path"].startswith("/api/"):
-            error = app.state.gate.check(request)
+        if error or not guard or not request.scope["path"].startswith("/api/"):
+            return error or await call_next(request)
 
-        return error or await call_next(request)
+        response = guard.check(request) or await call_next(request)
+        guard.set_cookie(request, response)
+        return response
 
     @app.middleware("http")
     async def finish_response(request: Request, call_next):
@@ -106,7 +108,6 @@ def create_app(settings: Settings) -> FastAPI:
         )
 
     add_error_handlers(app)
-    app.include_router(access.router)
     app.include_router(routes.router)
 
     if settings.frontend_dir:

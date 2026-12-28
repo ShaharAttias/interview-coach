@@ -10,9 +10,6 @@ const API_URL = (
   import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://127.0.0.1:8000" : "")
 ).replace(/\/$/, "");
 
-/** Sent when the server asks for the demo access code, for example after a restart. */
-export const ACCESS_REQUIRED_EVENT = "interview-coach-access-required";
-
 /** An error that the backend answered with. */
 export class ApiError extends Error {
   readonly code: ErrorBody["code"];
@@ -47,13 +44,7 @@ async function request<T>(
     throw new ConnectionError("Could not reach the server");
   }
 
-  if (!response.ok) {
-    const error = new ApiError((data ?? {}) as Partial<ErrorBody>);
-    if (error.code === "access_required") {
-      window.dispatchEvent(new Event(ACCESS_REQUIRED_EVENT));
-    }
-    throw error;
-  }
+  if (!response.ok) throw new ApiError((data ?? {}) as Partial<ErrorBody>);
 
   return data as T;
 }
@@ -61,9 +52,6 @@ async function request<T>(
 const interview = (id: string) => `/api/interviews/${encodeURIComponent(id)}`;
 
 export const api = {
-  access: () => request<{ granted: boolean }>("GET", "/api/access"),
-  enter: (code: string) =>
-    request<{ granted: boolean }>("POST", "/api/access", { code }),
   create: (config: InterviewConfig) =>
     request<InterviewView>("POST", "/api/interviews", config),
   get: (id: string) => request<InterviewView>("GET", interview(id)),

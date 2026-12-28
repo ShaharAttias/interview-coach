@@ -10,9 +10,9 @@ this project, without an agent framework.
 
 ## Live demo
 
-> **Demo URL: _not deployed yet. Add the Render URL here._**
+**<https://interview-coach-xgu2.onrender.com>**
 
-- The demo asks for an access code, which is shared privately.
+- Open to everyone, with no account or access code.
 - It runs on a free server that sleeps after about 15 minutes without traffic. The
   first visit can then take about a minute, and unfinished interviews are lost.
 - Usage is limited, so the demo may ask you to come back later.
@@ -108,8 +108,9 @@ These reduce risk. They do not guarantee that the model's judgment is correct.
 
 **Public demo**
 
-- An access code checked by the server, an `HttpOnly` cookie, and origin checks
-- Each browser can open only the interviews it created
+- Each browser gets an anonymous `HttpOnly` cookie and can open only the interviews it
+  created
+- Requests that change something are accepted only from the demo's own address
 - Limits on text length, requests, new interviews, open interviews, simultaneous model
   calls and daily model calls. Every request to Gemini counts, including retries.
 - Interviews expire after two hours without use
@@ -144,7 +145,7 @@ backend/
   agents/        Interviewer and Coach: prompts, schemas and checks
   core/          Agent harness, tool registry, Gemini client, settings, limits
   services/      Orchestrator, session state and report
-  api/           Endpoints, demo access and error responses
+  api/           Endpoints, anonymous visitors and error responses
   tests/         Automated tests (Gemini is mocked)
   smoke_tests/   Manual checks that call the real Gemini API
   main.py        Creates the app
@@ -173,41 +174,39 @@ cp backend/.env.example backend/.env   # then add your GEMINI_API_KEY
 ./start.sh
 ```
 
-This opens <http://localhost:5173>. Press Ctrl+C to stop both servers. Local
-development needs no access code. All settings are listed in
-[`backend/.env.example`](backend/.env.example).
+This opens <http://localhost:5173>. Press Ctrl+C to stop both servers. All
+settings are listed in [`backend/.env.example`](backend/.env.example).
 
 ### With Docker
 
-This runs the production image, including the access code:
+This runs the production image:
 
 ```bash
 docker build -t interview-coach .
 
 read -rs "GEMINI_API_KEY?Gemini API key: " && export GEMINI_API_KEY     # zsh
-read -rs "DEMO_ACCESS_CODE?Access code (12+ characters): " && export DEMO_ACCESS_CODE
 
 docker run --rm -p 127.0.0.1:8090:10000 \
-  -e GEMINI_API_KEY -e DEMO_ACCESS_CODE \
+  -e GEMINI_API_KEY \
   -e ALLOWED_ORIGINS=http://localhost:8090 \
   interview-coach
 ```
 
-Then open <http://localhost:8090>. The secrets are passed only when the container
-runs. They are never part of the image.
+Then open <http://localhost:8090>. The API key is passed only when the container
+runs. It is never part of the image.
 
 ### On Render
 
 [`render.yaml`](render.yaml) describes one free web service. In Render choose
-**New > Blueprint**, select the repository, and enter `GEMINI_API_KEY` and
-`DEMO_ACCESS_CODE` when asked. The public address is detected automatically. With a
-custom domain, set `ALLOWED_ORIGINS` to its `https://` address.
+**New > Blueprint**, select the repository, and enter `GEMINI_API_KEY` when
+asked. The public address is detected automatically. With a custom domain, set
+`ALLOWED_ORIGINS` to its `https://` address.
 
 ## Tests
 
 ```bash
 (cd backend && .venv/bin/python -m unittest)   # 156 tests
-(cd frontend && npm test)                       # 47 tests
+(cd frontend && npm test)                       # 43 tests
 (cd frontend && npm run build)                 # type check and production build
 ```
 

@@ -12,10 +12,8 @@ services:
     healthCheckPath: /health
     autoDeployTrigger: commit
     envVars:
-      # Render asks for these two values in the dashboard. Never add them here.
+      # Render asks for this value in the dashboard. Never add it here.
       - key: GEMINI_API_KEY
-        sync: false
-      - key: DEMO_ACCESS_CODE # At least 12 characters
         sync: false
       # Limits for the demo. They reset when the server restarts.
       - key: MODEL_CALLS_PER_DAY

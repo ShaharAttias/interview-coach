@@ -29,8 +29,8 @@ More detail on the limitations listed in the [README](../README.md).
 - **Temporary interviews:** they are kept in the memory of one process, and are lost
   on a restart, on a new deployment and when the free server goes to sleep.
 - **Usage limits:** they also reset on restart, so they are not a spending cap.
-- **Shared access code:** it keeps out casual visitors. It does not identify anyone,
-  and whoever has it can pass it on. Many wrong attempts by one person can briefly
-  block others from entering.
-- **Cookies:** the browser must accept cookies. The access code is asked again after
-  12 hours or a restart.
+- **Anonymous visitors:** the limits per visitor depend on a cookie, so clearing
+  cookies resets them. The limits for the whole demo still apply, but one person can
+  use up the interviews of a day for everyone.
+- **Cookies:** the browser must accept cookies. An interview can be opened for at most
+  12 hours after the last new interview in that browser.

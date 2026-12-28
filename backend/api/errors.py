@@ -21,8 +21,6 @@ class ErrorResponse(BaseModel):
     code: Literal[
         "validation_error",  # 422: fix the input
         "session_not_found",  # 404
-        "access_required",  # 401: enter the demo access code
-        "wrong_code",  # 403
         "origin_not_allowed",  # 403
         "too_large",  # 413
         "limit_reached",  # 429: the message says when to try again

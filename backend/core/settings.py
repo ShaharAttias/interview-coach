@@ -12,7 +12,6 @@ from urllib.parse import urlsplit
 from dotenv import load_dotenv
 
 LOCAL_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
-MIN_ACCESS_CODE_LENGTH = 12
 
 
 class SettingsError(ValueError):
@@ -23,7 +22,6 @@ class SettingsError(ValueError):
 class Settings:
     production: bool
     gemini_api_key: str = field(repr=False)
-    demo_access_code: str = field(repr=False)
     allowed_origins: tuple[str, ...]
     frontend_dir: Path | None  # The React build. None: Vite serves the frontend.
 
@@ -83,7 +81,6 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     settings = Settings(
         production=production,
         gemini_api_key=env.get("GEMINI_API_KEY", "").strip(),
-        demo_access_code=env.get("DEMO_ACCESS_CODE", "").strip(),
         allowed_origins=origins,
         frontend_dir=Path(frontend_dir) if frontend_dir else None,
         max_request_bytes=number("MAX_REQUEST_BYTES", 250_000),
@@ -105,10 +102,6 @@ def _require_secure(settings: Settings) -> None:
     problems = []
     if not settings.gemini_api_key:
         problems.append("GEMINI_API_KEY is missing")
-    if len(settings.demo_access_code) < MIN_ACCESS_CODE_LENGTH:
-        problems.append(
-            f"DEMO_ACCESS_CODE needs at least {MIN_ACCESS_CODE_LENGTH} characters"
-        )
     if not settings.allowed_origins:
         problems.append("ALLOWED_ORIGINS is missing")
     elif not all(map(_is_safe_origin, settings.allowed_origins)):
