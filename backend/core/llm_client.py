@@ -6,7 +6,7 @@ import httpx2
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
-from tool_registry import ToolRegistry
+from core.tool_registry import ToolRegistry
 
 load_dotenv()
 

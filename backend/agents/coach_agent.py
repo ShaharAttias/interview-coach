@@ -3,19 +3,19 @@ import logging
 
 from pydantic import ValidationError
 
-from agent_harness import run_agent
+from core.agent_harness import run_agent
 from models import (
     UNSUPPORTED_FOLLOW_UP,
     AnsweredQuestion,
     CoachAnalysis,
     CoachContext,
 )
-from output_validation import (
+from core.output_validation import (
     describe_validation_error,
     has_unexpected_letters,
     is_supported_quote,
 )
-from tool_registry import ToolRegistry
+from core.tool_registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 

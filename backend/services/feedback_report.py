@@ -7,8 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from coach_agent import MISSING_DETAIL_TEXTS
-from interview_session import InterviewSession, SessionError, SessionStatus
+from agents.coach_agent import MISSING_DETAIL_TEXTS
+from services.interview_session import InterviewSession, SessionError, SessionStatus
 from models import MissingDetail, Question
 
 

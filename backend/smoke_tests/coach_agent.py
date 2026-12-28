@@ -1,13 +1,13 @@
 """Smoke test: calls the real Gemini API and uses API credits.
 
-Run it on purpose with: python smoke_test_coach_agent.py [en|he]
+Run it on purpose, from the backend folder: python -m smoke_tests.coach_agent [en|he]
 The job and the candidate are fictional. The answers contain deliberate
 speech-to-text errors, and the current answer is incomplete.
 """
 import logging
 import sys
 
-from coach_agent import analyze_answer, describe_missing_details
+from agents.coach_agent import analyze_answer, describe_missing_details
 from models import AnsweredQuestion, CoachContext, Question
 
 # (topic, question, answer) for the previous and the current question.

@@ -1,5 +1,5 @@
-// These types mirror the backend models. Source: backend/models.py,
-// interview_session.py, feedback_report.py and main.py (see also /docs).
+// These types mirror the backend models. Source: models.py,
+// services/ and api/ in the backend (see also /docs).
 
 export type Language = "he" | "en";
 export type InterviewType = "technical" | "behavioral" | "mixed";

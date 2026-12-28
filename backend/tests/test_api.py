@@ -8,8 +8,7 @@ import unittest
 from threading import Event, Thread
 from unittest.mock import patch
 
-# Import this first: it sets a fake API key before llm_client is loaded.
-from test_interview_orchestrator import (
+from tests.test_interview_orchestrator import (
     ASK_METHOD,
     QUOTE,
     UNCLEAR,
@@ -19,12 +18,13 @@ from test_interview_orchestrator import (
 from fastapi.testclient import TestClient
 
 import main
-from coach_agent import CoachAnalysisError
-from interview_orchestrator import InterviewOrchestrator
-from llm_client import LLMError
+from api import routes
+from agents.coach_agent import CoachAnalysisError
+from services.interview_orchestrator import InterviewOrchestrator
+from core.llm_client import LLMError
 from models import CoachAnalysis, FollowUpDecision, InterviewPlan
-from test_coach_agent import make_analysis
-from test_interviewer_agent import make_config, make_questions
+from tests.test_coach_agent import make_analysis
+from tests.test_interviewer_agent import make_config, make_questions
 
 STRONG = CoachAnalysis(**make_analysis())
 VAGUE = CoachAnalysis(**UNCLEAR)
@@ -32,7 +32,7 @@ VAGUE = CoachAnalysis(**UNCLEAR)
 
 class ApiTestCase(unittest.TestCase):
     def setUp(self):
-        self.start_patch(patch.object(main, "orchestrator", InterviewOrchestrator()))
+        self.start_patch(patch.object(routes, "orchestrator", InterviewOrchestrator()))
         self.plan = self.mock_agent("generate_interview_plan")
         self.analyze = self.mock_agent("analyze_answer")
         self.decide = self.mock_agent("decide_follow_up")
@@ -53,7 +53,7 @@ class ApiTestCase(unittest.TestCase):
         return patcher.start()
 
     def mock_agent(self, name):
-        return self.start_patch(patch(f"interview_orchestrator.{name}"))
+        return self.start_patch(patch(f"services.interview_orchestrator.{name}"))
 
     def create(self, **changes):
         response = self.client.post(
@@ -189,7 +189,7 @@ class InterviewApiTests(ApiTestCase):
         self.assertEqual((response.status_code, response.content), (204, b""))
         self.get(expected=404)
         self.assertEqual(self.client.delete(self.url).status_code, 404)
-        self.assertEqual(main.orchestrator._sessions, {})
+        self.assertEqual(routes.orchestrator._sessions, {})
 
     def test_slow_model_does_not_block_other_requests(self):
         self.create()
@@ -248,7 +248,7 @@ class FailureTests(ApiTestCase):
             "/api/interviews", json=make_config().model_dump()
         )
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(main.orchestrator._sessions, {})
+        self.assertEqual(routes.orchestrator._sessions, {})
 
     def test_resume_after_failure(self):
         self.assertEqual(self.fail_answer()["code"], "model_unavailable")

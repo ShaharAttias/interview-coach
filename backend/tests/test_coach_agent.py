@@ -3,26 +3,25 @@
 These tests check our code: what we send, and which replies we accept. They
 cannot check how good Gemini's feedback is. Use the smoke test for that.
 
-Run with: python -m unittest -v test_coach_agent
+Run with: python -m unittest -v tests.test_coach_agent
 """
 import json
 import unittest
 from typing import get_args
 
-# Import this first: it sets a fake API key before llm_client is loaded.
-from test_agent_harness import HarnessTestCase, model_response, text
+from tests.test_agent_harness import HarnessTestCase, model_response, text
 
 from google.genai import types
 from pydantic import ValidationError
 
-from coach_agent import (
+from agents.coach_agent import (
     MISSING_DETAIL_TEXTS,
     CoachAnalysisError,
     analyze_answer,
     describe_missing_details,
 )
 from models import AnsweredQuestion, CoachContext, MissingDetail, Question
-from test_interviewer_agent import make_config
+from tests.test_interviewer_agent import make_config
 
 
 def make_context(**changes):
@@ -57,7 +56,7 @@ class CoachAgentTests(HarnessTestCase):
         return analyze_answer(make_context(**context_changes), make_answer())
 
     def assert_rejected(self, reason, analysis, **context_changes):
-        with self.assertLogs("coach_agent", "ERROR"):
+        with self.assertLogs("agents.coach_agent", "ERROR"):
             with self.assertRaisesRegex(CoachAnalysisError, reason):
                 self.analyze(analysis, **context_changes)
 
@@ -142,7 +141,7 @@ class CoachAgentTests(HarnessTestCase):
                     follow_up_focus=focus,
                     **feedback
                 )
-                with self.assertLogs("coach_agent", "WARNING") as logs:
+                with self.assertLogs("agents.coach_agent", "WARNING") as logs:
                     result = self.analyze(sent, language="he")
 
                 # Only the recommendation changed. Nothing was added.
@@ -199,7 +198,7 @@ class CoachAgentTests(HarnessTestCase):
         for answer in ("not json", '{"strengths": ["Good', "[]"):
             with self.subTest(answer=answer):
                 self.generate.return_value = model_response(text(answer))
-                with self.assertLogs("coach_agent", "ERROR"):
+                with self.assertLogs("agents.coach_agent", "ERROR"):
                     with self.assertRaises(CoachAnalysisError):
                         analyze_answer(make_context(), make_answer())
 
@@ -210,7 +209,7 @@ class CoachAgentTests(HarnessTestCase):
         candidate = self.generate.return_value.candidates[0]
         candidate.finish_reason = types.FinishReason.MAX_TOKENS
 
-        with self.assertLogs("agent_harness", "ERROR"):
+        with self.assertLogs("core.agent_harness", "ERROR"):
             with self.assertRaisesRegex(RuntimeError, "incomplete"):
                 analyze_answer(make_context(), make_answer())
 
@@ -221,7 +220,7 @@ class CoachAgentTests(HarnessTestCase):
     def test_private_text_is_not_leaked_in_errors(self):
         analysis = make_analysis(follow_up_recommended="private detail")
 
-        with self.assertLogs("coach_agent", "ERROR") as logs:
+        with self.assertLogs("agents.coach_agent", "ERROR") as logs:
             with self.assertRaises(CoachAnalysisError) as raised:
                 self.analyze(analysis)
 
@@ -271,7 +270,7 @@ class CoachAgentTests(HarnessTestCase):
 
         for quote in quotes:
             with self.subTest(quote=quote):
-                with self.assertLogs("coach_agent", "ERROR") as logs:
+                with self.assertLogs("agents.coach_agent", "ERROR") as logs:
                     with self.assertRaisesRegex(
                         CoachAnalysisError, "unsupported quote"
                     ):
@@ -332,7 +331,7 @@ class CoachAgentTests(HarnessTestCase):
         self.assertEqual(result.demonstrated_experience, [])
 
         # The same advice cannot be presented as something the candidate did.
-        with self.assertLogs("coach_agent", "ERROR"):
+        with self.assertLogs("agents.coach_agent", "ERROR"):
             with self.assertRaisesRegex(CoachAnalysisError, "unsupported quote"):
                 self.analyze_quote(advice, "I would add an index.")
 

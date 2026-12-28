@@ -4,8 +4,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from agent_harness import run_agent
-from llm_client import LLMError
+from core.agent_harness import run_agent
+from core.llm_client import LLMError
 from models import (
     AnsweredQuestion,
     CoachAnalysis,
@@ -14,12 +14,12 @@ from models import (
     InterviewConfig,
     InterviewPlan,
 )
-from output_validation import (
+from core.output_validation import (
     describe_validation_error,
     has_unexpected_letters,
     is_supported_quote,
 )
-from tool_registry import Tool, ToolRegistry
+from core.tool_registry import Tool, ToolRegistry
 
 logger = logging.getLogger(__name__)
 

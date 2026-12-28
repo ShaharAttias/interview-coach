@@ -1,18 +1,17 @@
 """Unit tests for the Interviewer Agent. Gemini is mocked: no API credits used.
 
-Run with: python -m unittest -v test_interviewer_agent
+Run with: python -m unittest -v tests.test_interviewer_agent
 """
 import json
 import unittest
 
-# Import this first: it sets a fake API key before llm_client is loaded.
-from test_agent_harness import HarnessTestCase, model_response, text
+from tests.test_agent_harness import HarnessTestCase, model_response, text
 
 from google.genai import types
 from pydantic import ValidationError
 
-from interviewer_agent import InterviewPlanError, generate_interview_plan
-from llm_client import LLMError
+from agents.interviewer_agent import InterviewPlanError, generate_interview_plan
+from core.llm_client import LLMError
 from models import InterviewConfig, Question
 
 
@@ -43,7 +42,7 @@ class InterviewerAgentTests(HarnessTestCase):
         )
 
     def assert_plan_rejected(self, reason, config=None):
-        with self.assertLogs("interviewer_agent", "ERROR"):
+        with self.assertLogs("agents.interviewer_agent", "ERROR"):
             with self.assertRaisesRegex(InterviewPlanError, reason):
                 generate_interview_plan(config or make_config())
 
@@ -168,7 +167,7 @@ class InterviewerAgentTests(HarnessTestCase):
         questions[0]["id"] = "private resume detail"
         self.answer_with(questions)
 
-        with self.assertLogs("interviewer_agent", "ERROR") as logs:
+        with self.assertLogs("agents.interviewer_agent", "ERROR") as logs:
             with self.assertRaises(InterviewPlanError) as raised:
                 generate_interview_plan(make_config())
 
@@ -181,7 +180,7 @@ class InterviewerAgentTests(HarnessTestCase):
                 self.answer_with(make_questions())
                 self.generate.return_value.candidates[0].finish_reason = reason
 
-                with self.assertLogs("agent_harness", "ERROR"):
+                with self.assertLogs("core.agent_harness", "ERROR"):
                     with self.assertRaisesRegex(RuntimeError, reason.value):
                         generate_interview_plan(make_config())
 

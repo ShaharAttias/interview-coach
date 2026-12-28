@@ -1,7 +1,7 @@
 """Tests for the session, the orchestrator and follow-up decisions.
 
 Gemini is mocked, so no API credits are used.
-Run with: python -m unittest -v test_interview_orchestrator
+Run with: python -m unittest -v tests.test_interview_orchestrator
 """
 import json
 import unittest
@@ -9,21 +9,20 @@ from threading import Event, Thread
 from typing import get_args
 from unittest.mock import patch
 
-# Import this first: it sets a fake API key before llm_client is loaded.
-from test_agent_harness import HarnessTestCase, model_response, text, tool_call
+from tests.test_agent_harness import HarnessTestCase, model_response, text, tool_call
 
-from interview_orchestrator import InterviewOrchestrator
-from interview_session import MAX_FOLLOW_UPS, SessionError, SessionStatus
-from interviewer_agent import (
+from services.interview_orchestrator import InterviewOrchestrator
+from services.interview_session import MAX_FOLLOW_UPS, SessionError, SessionStatus
+from agents.interviewer_agent import (
     EXPERIENCE_QUESTIONS,
     FollowUpDecisionError,
     build_follow_up_text,
     decide_follow_up,
 )
-from llm_client import LLMError
+from core.llm_client import LLMError
 from models import CoachAnalysis, FollowUpDecision, InterviewPlan, MissingDetail
-from test_coach_agent import make_analysis, make_answer, make_context
-from test_interviewer_agent import make_config, make_questions
+from tests.test_coach_agent import make_analysis, make_answer, make_context
+from tests.test_interviewer_agent import make_config, make_questions
 
 VAGUE_ANSWER = (
     "I would add an index. In my project the search was slow and I fixed it."
@@ -78,7 +77,7 @@ class OrchestratorTests(unittest.TestCase):
         self.session_id = self.orchestrator.create_session(make_config())
 
     def mock_agent(self, name):
-        patcher = patch(f"interview_orchestrator.{name}")
+        patcher = patch(f"services.interview_orchestrator.{name}")
         self.addCleanup(patcher.stop)
         return patcher.start()
 

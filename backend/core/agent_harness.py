@@ -4,8 +4,8 @@ from typing import Any
 
 from google.genai import types
 from jsonschema import Draft202012Validator, ValidationError
-from llm_client import generate_with_tools, prepare_tools
-from tool_registry import ToolRegistry
+from core.llm_client import generate_with_tools, prepare_tools
+from core.tool_registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 

@@ -19,7 +19,7 @@ from models import (
     InterviewPlan,
     Question,
 )
-from output_validation import normalize
+from core.output_validation import normalize
 
 MAX_FOLLOW_UPS = 5
 

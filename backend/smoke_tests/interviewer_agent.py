@@ -1,12 +1,12 @@
 """Smoke test: calls the real Gemini API and uses API credits.
 
-Run it on purpose with: python smoke_test_interviewer_agent.py [en|he]
+Run it on purpose, from the backend folder: python -m smoke_tests.interviewer_agent [en|he]
 The company and the candidate are fictional.
 """
 import logging
 import sys
 
-from interviewer_agent import generate_interview_plan
+from agents.interviewer_agent import generate_interview_plan
 from models import InterviewConfig
 
 

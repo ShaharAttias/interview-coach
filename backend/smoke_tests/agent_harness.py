@@ -1,12 +1,12 @@
 """Smoke test: calls the real Gemini API and uses API credits.
 
-Run it on purpose with: python smoke_test_agent_harness.py
+Run it on purpose, from the backend folder: python -m smoke_tests.agent_harness
 The filename does not start with "test", so unittest discovery skips it.
 """
 import logging
 
-from agent_harness import run_agent
-from tool_registry import Tool, ToolRegistry
+from core.agent_harness import run_agent
+from core.tool_registry import Tool, ToolRegistry
 
 
 def get_interview_history():

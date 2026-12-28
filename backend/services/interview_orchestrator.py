@@ -17,16 +17,16 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from coach_agent import analyze_answer
-from feedback_report import FeedbackReport, build_report
-from interview_session import (
+from agents.coach_agent import analyze_answer
+from services.feedback_report import FeedbackReport, build_report
+from services.interview_session import (
     InterviewSession,
     InterviewView,
     SessionError,
     SessionNotFoundError,
     SessionStatus,
 )
-from interviewer_agent import (
+from agents.interviewer_agent import (
     build_follow_up_text,
     decide_follow_up,
     generate_interview_plan,

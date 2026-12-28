@@ -1,6 +1,6 @@
 """End-to-end smoke test: calls the real Gemini API and uses API credits.
 
-Run it on purpose with: python smoke_test_interview.py [en|he]
+Run it on purpose, from the backend folder: python -m smoke_tests.interview [en|he]
 
 The job and the candidate are fictional. To limit the cost, the first
 ANSWERED_QUESTIONS questions get a prepared answer and the rest are skipped.
@@ -12,8 +12,8 @@ search was fixed. A follow-up must not assume that an index fixed it.
 import logging
 import sys
 
-from interview_orchestrator import InterviewOrchestrator
-from interview_session import SessionStatus
+from services.interview_orchestrator import InterviewOrchestrator
+from services.interview_session import SessionStatus
 from models import InterviewConfig
 
 ANSWERED_QUESTIONS = 3

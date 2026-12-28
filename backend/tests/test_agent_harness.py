@@ -1,22 +1,17 @@
 """Unit tests for the harness. Gemini is mocked, so no API credits are used.
 
-Run with: python -m unittest -v test_agent_harness
+Run with: python -m unittest -v tests.test_agent_harness
 """
-import os
 import unittest
 from unittest.mock import Mock, patch
-
-# Set before importing llm_client. load_dotenv() does not override existing
-# variables, so the real key is never loaded, even if a mock is missing.
-os.environ["GEMINI_API_KEY"] = "fake-key-for-tests"
 
 import httpx2
 from google.genai import errors, types
 from jsonschema import SchemaError
 
-import llm_client
-from agent_harness import execute_tool, run_agent
-from tool_registry import Tool, ToolRegistry
+from core import llm_client
+from core.agent_harness import execute_tool, run_agent
+from core.tool_registry import Tool, ToolRegistry
 
 
 def model_response(*parts):
@@ -81,7 +76,7 @@ class ExecuteToolTests(unittest.TestCase):
 
         for arguments in ({}, {"topic": 5}, {"topic": "OOP", "extra": 1}):
             with self.subTest(arguments=arguments):
-                with self.assertLogs("agent_harness", "WARNING"):
+                with self.assertLogs("core.agent_harness", "WARNING"):
                     result = execute_tool("get_topic", arguments, registry)
                 self.assertIn("Invalid arguments", result["error"])
 
@@ -90,7 +85,7 @@ class ExecuteToolTests(unittest.TestCase):
     def test_failure_is_returned_without_leaking_details(self):
         registry = make_registry(Mock(side_effect=ValueError("private CV text")))
 
-        with self.assertLogs("agent_harness", "INFO") as logs:
+        with self.assertLogs("core.agent_harness", "INFO") as logs:
             result = execute_tool("get_topic", {"topic": "secret arg"}, registry)
 
         self.assertEqual(result, {"error": "Tool get_topic failed to run"})
@@ -181,7 +176,7 @@ class LLMErrorTests(HarnessTestCase):
                 self.generate.reset_mock()
                 self.generate.side_effect = sdk_error
 
-                with self.assertLogs("llm_client", "ERROR") as logs:
+                with self.assertLogs("core.llm_client", "ERROR") as logs:
                     with self.assertRaisesRegex(llm_client.LLMError, expected) as raised:
                         run_agent("Hi", ToolRegistry())
 
