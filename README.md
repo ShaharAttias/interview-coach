@@ -20,7 +20,7 @@ InterviewCoach generates personalized interview questions, adapts through contex
 
 ### Interview Setup
 
-![Setup form with the company, company description, and job description](docs/screenshots/01-interview-setup.png)
+![Setup form with the job description, resume, interview type, language, and number of questions](docs/screenshots/01-interview-setup.png)
 
 ### Interview Question
 
