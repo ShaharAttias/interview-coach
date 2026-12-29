@@ -16,6 +16,43 @@ InterviewCoach generates personalized interview questions, adapts through contex
 - Hebrew and English support.
 - Personalized feedback and practice recommendations.
 
+## Application Preview
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/01-interview-setup.png" alt="Interview setup screen">
+      <br><strong>Interview setup.</strong> Enter the company, job description, and resume.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/02-interview-question.png" alt="Interview question screen">
+      <br><strong>Interview question.</strong> Answer by voice or text, and edit before submitting.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/03-adaptive-follow-up.png" alt="Adaptive follow-up screen">
+      <br><strong>Adaptive follow-up.</strong> A follow-up question based on the candidate's own words.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/04-coaching-report.png" alt="Coaching report screen">
+      <br><strong>Coaching report.</strong> An overview of the interview and its strengths.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/05-report-priorities.png" alt="Priorities screen">
+      <br><strong>Priorities.</strong> Mistakes and unclear points, linked to the answers.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/06-question-review.png" alt="Question review screen">
+      <br><strong>Question review.</strong> A concern resolved by the follow-up answer.
+    </td>
+  </tr>
+</table>
+
+<sub>Screenshots of the running application, using a fictional candidate and scripted AI responses.</sub>
+
 ## Architecture
 
 ```mermaid
