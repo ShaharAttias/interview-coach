@@ -39,19 +39,20 @@ InterviewCoach generates personalized interview questions, adapts through contex
 ## Architecture
 
 ```mermaid
+%%{init: {"layout": "dagre", "look": "classic", "flowchart": {"curve": "rounded", "rankSpacing": 24, "nodeSpacing": 30, "padding": 5, "wrappingWidth": 260, "diagramPadding": 8}}}%%
 flowchart TD
     Candidate <-->|voice or text| UI[React frontend]
     UI <-->|REST| API[FastAPI API]
     API --> Orchestrator[Interview orchestrator]
-    Orchestrator <--> Memory[(Shared session memory)]
     Orchestrator -->|plan, follow-up| Interviewer[Interviewer Agent]
     Orchestrator -->|review an answer| Coach[Coach Agent]
-    Interviewer --> Harness[Custom Agent Harness]
-    Coach --> Harness
-    Harness <--> Gemini[Gemini API]
+    Orchestrator <--> Memory[("&nbsp;Shared session memory&nbsp;")]
     Interviewer -.->|optional history lookup| Registry[Tool Registry]
+    Interviewer --> Harness[Custom Agent Harness]
+    Coach ---> Harness
     Registry -.-> Harness
-    Orchestrator --> Report[Deterministic report generator]
+    Harness <--> Gemini[Gemini API]
+    Orchestrator --> Report[Deterministic<br>report generator]
     Memory --> Report
 ```
 
